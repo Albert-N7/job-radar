@@ -1,0 +1,29 @@
+from fastapi import Depends, FastAPI
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.subscriptions import router as subscriptions_router
+from app.database import get_db
+
+app = FastAPI(
+    title="Job Radar API",
+    description="Умный радар IT-вакансий",
+    version="0.1.0",
+)
+
+app.include_router(subscriptions_router)
+
+
+@app.get("/health", tags=["System"])
+async def health_check(db: AsyncSession = Depends(get_db)):
+    # Тестовый SQL-запрос: если база недоступна, честно отвечаем 503, а не падаем с 500
+    try:
+        await db.execute(text("SELECT 1"))
+    except (SQLAlchemyError, OSError):
+        return JSONResponse(
+            status_code=503,
+            content={"status": "degraded", "database": "unavailable"},
+        )
+    return {"status": "ok", "database": "connected"}

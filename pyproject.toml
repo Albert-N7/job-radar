@@ -1,0 +1,21 @@
+[project]
+name = "job-radar"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Albert", email = "nigmatulinalbert7@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "alembic>=1.20.1",
+    "asyncpg>=0.32.0",
+    "fastapi>=0.149.0",
+    "greenlet>=3.5.6",
+    "pydantic-settings>=2.16.0",
+    "sqlalchemy>=2.1.5",
+    "uvicorn>=0.54.0",
+]
+
+
+
