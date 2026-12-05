@@ -1,0 +1,11 @@
+.venv
+.env
+.git
+.idea
+.pytest_cache
+.ruff_cache
+.mypy_cache
+**/__pycache__
+*.py[oc]
+tests
+celerybeat-schedule*

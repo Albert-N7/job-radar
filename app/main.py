@@ -4,6 +4,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.collect import router as collect_router
 from app.api.subscriptions import router as subscriptions_router
 from app.api.vacancies import router as vacancies_router
 from app.database import get_db
@@ -16,6 +17,7 @@ app = FastAPI(
 
 app.include_router(subscriptions_router)
 app.include_router(vacancies_router)
+app.include_router(collect_router)
 
 
 @app.get("/health", tags=["System"])

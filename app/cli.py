@@ -12,18 +12,12 @@ import logging
 import sys
 
 from app.config import settings
-from app.database import async_session_maker, engine
-from app.services.collector import collect_for_subscriptions
-from app.services.sources import SOURCES, RetryingHttpClient, build_sources
+from app.services.collector import run_collection
+from app.services.sources import SOURCES
 
 
 async def run_collect(keywords: list[str] | None, source_names: list[str] | None, days: int) -> int:
-    try:
-        async with async_session_maker() as session, RetryingHttpClient() as http:
-            sources = build_sources(http, source_names, period_days=days)
-            result = await collect_for_subscriptions(session, sources, keywords)
-    finally:
-        await engine.dispose()
+    result = await run_collection(keywords, source_names, period_days=days)
 
     if not result.items:
         print("Нет ключевых слов: создайте подписку или передайте -k <слово>")

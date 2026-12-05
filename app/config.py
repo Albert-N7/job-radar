@@ -27,6 +27,14 @@ class Settings(BaseSettings):
     # Сколько запросов к источникам выполнять одновременно
     COLLECT_CONCURRENCY: int = 4
 
+    # --- Фоновые задачи (Celery + Redis) ---
+    REDIS_URL: str = "redis://localhost:6379/0"
+    # Как часто Celery Beat запускает сбор вакансий
+    COLLECT_INTERVAL_MINUTES: int = 15
+    # Время жизни блокировки сбора: должно быть больше самого долгого сбора.
+    # Если воркер упадет посреди сбора, блокировка снимется сама через это время.
+    COLLECT_LOCK_TIMEOUT_SECONDS: int = 600
+
     @property
     def DATABASE_URL(self) -> str:
         # Формируем ссылку для асинхронного подключения к PostgreSQL через драйвер asyncpg

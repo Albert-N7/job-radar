@@ -20,30 +20,32 @@
 | API | FastAPI, Pydantic v2 |
 | База данных | PostgreSQL 16, SQLAlchemy 2.0 (async, asyncpg), Alembic |
 | Конфигурация | pydantic-settings, `.env` |
+| Фоновые задачи | Celery, Celery Beat, Redis (брокер, результаты, распределённая блокировка) |
 | Инфраструктура | Docker, Docker Compose |
 | Менеджер зависимостей | [uv](https://docs.astral.sh/uv/) |
 | Источники вакансий | Хабр Карьера (RSS/XML, defusedxml), Работа России (открытый JSON API) |
 | HTTP-клиент | httpx (async), ретраи с экспоненциальной задержкой |
 | Тесты | pytest, pytest-asyncio, respx |
-| В планах | Celery + Redis, aiogram 3 |
+| В планах | aiogram 3 (Telegram-бот) |
 
 ## Архитектура
 
 ```text
-                       ┌──────────────┐     HTTP      ┌─────────────────┐
-  Клиент ─────────────▶│  FastAPI API │──────────────▶│   PostgreSQL    │
-                       └──────────────┘               │                 │
-                                                      │  subscriptions  │
-  Хабр Карьера (RSS) ──┐                              │  vacancies      │
-                       ▼                              │  sent_notif.    │
-                       ┌──────────────┐               │                 │
-                       │   Сборщик    │──────────────▶│                 │
-                       │ (CLI, Celery │               └─────────────────┘
-                       │  — в планах) │
-                       └──────────────┘
-                       ▲      │ новые вакансии (в планах)
-  Работа России (API) ─┘      ▼
-                         Telegram Bot
+                    ┌──────────────┐                  ┌─────────────────┐
+  Клиент ──────────▶│  FastAPI API │─────────────────▶│   PostgreSQL    │
+                    └──────┬───────┘                  │                 │
+                           │ POST /collect            │  subscriptions  │
+                           ▼                          │  vacancies      │
+  ┌─────────────┐   ┌──────────────┐   ┌──────────┐   │  sent_notif.    │
+  │ Celery Beat │──▶│    Redis     │──▶│  Celery  │──▶│                 │
+  │ (расписание)│   │   (очередь)  │   │  worker  │   └─────────────────┘
+  └─────────────┘   └──────────────┘   └────┬─────┘
+                                            │ сбор
+                         ┌──────────────────┴──────────────────┐
+                         ▼                                     ▼
+                Хабр Карьера (RSS)                   Работа России (API)
+
+  Telegram-бот (в планах): уведомления о новых вакансиях из worker
 ```
 
 Код разделён на слои, каждый отвечает за своё:
@@ -59,6 +61,7 @@ app/
 ├── models/           # SQLAlchemy-модели (таблицы)
 ├── services/         # Бизнес-логика: сборщик вакансий
 │   └── sources/      # Адаптеры источников: общий интерфейс, Хабр, Работа России
+├── tasks/            # Celery: приложение, расписание, задача сбора
 └── cli.py            # Консольные команды (python -m app.cli)
 migrations/           # Миграции Alembic
 tests/                # Юнит-тесты (pytest)
@@ -88,6 +91,17 @@ tests/                # Юнит-тесты (pytest)
 - **Безопасный разбор XML.** RSS разбирается через `defusedxml` — защита от атак вида «billion laughs» и внешних сущностей.
 - **Один запрос на ключевое слово.** Сборщик ходит в источники по уникальным ключевым словам подписок,
   а не по каждой подписке.
+- **Фоновый сбор по расписанию.** Celery Beat раз в `COLLECT_INTERVAL_MINUTES` ставит задачу в очередь Redis,
+  worker её выполняет. Задача подтверждается после выполнения (`acks_late`): если worker упадёт, она вернётся в очередь —
+  это безопасно, потому что сбор идемпотентен. Устаревшие запуски «протухают» (`expires`) и не копятся.
+- **Распределённая блокировка.** Перед сбором задача берёт блокировку в Redis: если предыдущий сбор ещё идёт,
+  новый запуск пропускается, а не выполняется параллельно. Блокировка видна всем воркерам и снимается сама по таймауту,
+  если worker упал.
+- **Async-код внутри синхронного Celery.** Задача запускает асинхронный сборщик через `asyncio.run()` и на каждый запуск
+  создаёт свой engine БД с `NullPool`: соединения asyncpg привязаны к циклу событий, а каждый `asyncio.run()` создаёт новый.
+- **Асинхронная операция в API.** `POST /collect/` не ждёт минутный сбор, а отвечает `202 Accepted` с id задачи;
+  статус — через `GET /collect/{task_id}`. Эндпоинты объявлены через `def`: синхронные вызовы Celery выполняются в пуле потоков
+  и не блокируют цикл событий.
 - **Repository-слой.** Роуты не содержат SQL — его можно переиспользовать в фоновом воркере и подменять в тестах.
 - **Честный health check.** `/health` возвращает `503`, если база недоступна, — это пригодится для Docker healthcheck и мониторинга.
 - **Секреты вне репозитория.** И приложение, и `docker-compose.yml` читают учётные данные из `.env`; в Git лежит только шаблон `.env.example`.
@@ -97,30 +111,41 @@ tests/                # Юнит-тесты (pytest)
 Нужны [Docker](https://www.docker.com/products/docker-desktop/) и [uv](https://docs.astral.sh/uv/getting-started/installation/).
 
 ```bash
-# 1. Клонировать репозиторий
 git clone https://github.com/Albert-N7/job-radar.git
 cd job-radar
-
-# 2. Создать .env из шаблона (и при желании поменять пароль)
-cp .env.example .env
-
-# 3. Установить зависимости
-uv sync
-
-# 4. Поднять PostgreSQL
-docker compose up -d
-
-# 5. Применить миграции
-uv run python -m alembic upgrade head
-
-# 6. Запустить API
-uv run python -m uvicorn app.main:app --reload
+cp .env.example .env        # и при желании поменять пароль
 ```
 
-> Форма `python -m ...` используется намеренно: на Windows `uv run alembic` может падать,
+### Вариант 1: всё в Docker
+
+```bash
+docker compose up -d --build
+```
+
+Поднимутся PostgreSQL, Redis, применятся миграции (сервис `migrate`), запустятся API, Celery worker и Celery Beat.
+Сбор вакансий пойдёт по расписанию — каждые `COLLECT_INTERVAL_MINUTES` минут по ключевым словам подписок.
+
+```bash
+docker compose logs -f worker beat    # смотреть, как идёт сбор
+```
+
+### Вариант 2: инфраструктура в Docker, приложение локально (для разработки)
+
+```bash
+uv sync
+docker compose up -d db redis
+uv run python -m alembic upgrade head
+
+uv run python -m uvicorn app.main:app --reload                                 # API
+uv run python -m celery -A app.tasks.celery_app worker --pool=solo -l info     # worker
+uv run python -m celery -A app.tasks.celery_app beat -l info                   # расписание
+```
+
+> На Windows worker запускается с `--pool=solo`: стандартный prefork-пул Celery там не работает.
+> Форма `python -m ...` используется намеренно: `uv run alembic` и `uv run celery` могут падать на Windows,
 > если в пути к проекту есть не-ASCII символы (например, кириллица в имени пользователя).
 
-Сбор вакансий (ключи и токены не нужны):
+### Сбор вручную
 
 ```bash
 uv run python -m app.cli collect                     # все источники, слова из подписок
@@ -128,7 +153,14 @@ uv run python -m app.cli collect -k python           # по конкретном
 uv run python -m app.cli collect -s habr --days 7    # один источник, за неделю
 ```
 
-Тесты:
+Или через API — задача уйдёт в очередь Celery:
+
+```bash
+curl -X POST http://127.0.0.1:8000/collect/ -H "Content-Type: application/json" -d '{"keywords": ["python"]}'
+curl http://127.0.0.1:8000/collect/<task_id>
+```
+
+### Тесты
 
 ```bash
 uv run python -m pytest
@@ -149,6 +181,8 @@ uv run python -m pytest
 | `PATCH` | `/subscriptions/{id}` | Частично обновить (например, `min_salary`) |
 | `DELETE` | `/subscriptions/{id}` | Удалить подписку |
 | `GET` | `/vacancies/` | Собранные вакансии: поиск по названию (`search`), фильтр по источнику (`source`), `min_salary`, пагинация |
+| `POST` | `/collect/` | Запустить сбор в фоне (`202 Accepted` + `task_id`); тело необязательно: `keywords`, `sources` |
+| `GET` | `/collect/{task_id}` | Статус задачи сбора и отчёт: сколько получено и сколько новых |
 
 Пример:
 
@@ -182,6 +216,9 @@ curl -X POST http://127.0.0.1:8000/subscriptions/ \
 | `SOURCE_MAX_PAGES` | Сколько страниц выдачи обходить на слово в каждом источнике | `3` |
 | `SEARCH_PERIOD_DAYS` | Брать вакансии за последние N дней (Работа России фильтрует по дате изменения) | `1` |
 | `HTTP_USER_AGENT` | Как сервис представляется сайтам | `JobRadar/0.1` |
+| `REDIS_URL` | Адрес Redis (брокер Celery) | `redis://localhost:6379/0` |
+| `COLLECT_INTERVAL_MINUTES` | Как часто запускать сбор по расписанию | `15` |
+| `COLLECT_LOCK_TIMEOUT_SECONDS` | Время жизни блокировки сбора | `600` |
 
 ## Источники вакансий
 
@@ -201,9 +238,11 @@ curl -X POST http://127.0.0.1:8000/subscriptions/ \
 - [x] Подключаемые источники вакансий: Хабр Карьера (RSS) и Работа России (API)
 - [x] Конкурентный идемпотентный сбор через `INSERT … ON CONFLICT DO NOTHING`, CLI-команда
 - [x] Юнит-тесты HTTP-клиента, источников и сборщика (pytest, respx)
-- [ ] Периодический опрос через Celery + Redis + Celery Beat
+- [x] Периодический сбор через Celery + Redis + Celery Beat с распределённой блокировкой
+- [x] Ручной запуск сбора через API (`202 Accepted` + статус задачи)
+- [x] Dockerfile и запуск всего стека через Docker Compose
 - [ ] Telegram-бот на aiogram 3 (`/subscribe python 200000`)
 - [ ] Интеграционные тесты API и репозиториев на тестовой БД (httpx.AsyncClient)
 - [ ] Учёт валюты при сравнении зарплаты с `min_salary`
 - [ ] Линтеры и типизация: ruff, mypy, pre-commit
-- [ ] Dockerfile для приложения и CI в GitHub Actions
+- [ ] CI в GitHub Actions

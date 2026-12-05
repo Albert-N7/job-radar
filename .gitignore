@@ -19,3 +19,6 @@ wheels/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
+
+# Celery Beat
+celerybeat-schedule*

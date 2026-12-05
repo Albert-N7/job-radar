@@ -7,20 +7,27 @@
    из нескольких корутин одновременно.
 3. Сбой одной пары не останавливает остальные — ошибка попадает в отчет.
 
-Функции не знают, кто их вызвал (CLI сейчас, Celery на следующем этапе):
+Функции не знают, кто их вызвал (CLI-команда или задача Celery):
 источники и репозиторий передаются снаружи, поэтому их легко подменить в тестах.
 """
 
 import asyncio
 import logging
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
+from app.database import standalone_session
 from app.repositories.subscription import SubscriptionRepository
 from app.repositories.vacancy import VacancyRepository
-from app.services.sources import SourceError, VacancyData, VacancySource
+from app.services.sources import (
+    RetryingHttpClient,
+    SourceError,
+    VacancyData,
+    VacancySource,
+    build_sources,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +56,14 @@ class CollectResult:
     @property
     def has_errors(self) -> bool:
         return any(r.error for r in self.items)
+
+    def to_dict(self) -> dict:
+        """JSON-совместимый отчет — его Celery сохраняет как результат задачи."""
+        return {
+            "fetched": self.total_fetched,
+            "inserted": self.total_inserted,
+            "items": [asdict(item) for item in self.items],
+        }
 
 
 async def _fetch(
@@ -106,3 +121,14 @@ async def collect_for_subscriptions(
     return await collect_vacancies(
         sources=sources, keywords=keywords, vacancy_repo=VacancyRepository(session)
     )
+
+
+async def run_collection(
+    keywords: list[str] | None = None,
+    source_names: list[str] | None = None,
+    period_days: int | None = settings.SEARCH_PERIOD_DAYS,
+) -> CollectResult:
+    """Полный запуск сбора: своя сессия БД, HTTP-клиент и источники. Общий для CLI и Celery."""
+    async with standalone_session() as session, RetryingHttpClient() as http:
+        sources = build_sources(http, source_names, period_days=period_days)
+        return await collect_for_subscriptions(session, sources, keywords)

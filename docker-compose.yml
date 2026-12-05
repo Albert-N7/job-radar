@@ -1,9 +1,31 @@
+# Учетные данные и настройки берутся из .env (в репозитории — только шаблон .env.example).
+#
+#   docker compose up -d db redis             — только инфраструктура (приложение запускаете локально)
+#   docker compose up -d --build              — весь стек: БД, Redis, миграции, API, worker, beat
+
+x-app: &app
+  build: .
+  image: job-radar
+  env_file: .env
+  # Внутри Docker-сети сервисы видят друг друга по именам, а не через localhost
+  environment:
+    DB_HOST: db
+    DB_PORT: 5432
+    REDIS_URL: redis://redis:6379/0
+  restart: unless-stopped
+  depends_on:
+    db:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+    migrate:
+      condition: service_completed_successfully
+
 services:
   db:
     image: postgres:16-alpine
     container_name: job_radar_db
     restart: always
-    # Значения берутся из .env — пароль не хранится в репозитории
     environment:
       POSTGRES_USER: ${DB_USER}
       POSTGRES_PASSWORD: ${DB_PASS}
@@ -17,6 +39,46 @@ services:
       interval: 5s
       timeout: 3s
       retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: job_radar_redis
+    restart: always
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # Одноразовый сервис: применяет миграции и завершается.
+  # api/worker/beat стартуют только после его успешного завершения.
+  migrate:
+    <<: *app
+    container_name: job_radar_migrate
+    command: ["python", "-m", "alembic", "upgrade", "head"]
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    <<: *app
+    container_name: job_radar_api
+    ports:
+      - "8000:8000"
+
+  worker:
+    <<: *app
+    container_name: job_radar_worker
+    command: ["celery", "-A", "app.tasks.celery_app", "worker", "--loglevel=info", "--concurrency=2"]
+
+  beat:
+    <<: *app
+    container_name: job_radar_beat
+    # Файл расписания — во временной папке: у непривилегированного пользователя нет прав писать в /app
+    command: ["celery", "-A", "app.tasks.celery_app", "beat", "--loglevel=info", "--schedule=/tmp/celerybeat-schedule"]
 
 volumes:
   pgdata:
