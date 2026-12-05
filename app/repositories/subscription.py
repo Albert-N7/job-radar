@@ -51,9 +51,9 @@ class SubscriptionRepository:
         return result.all(), total or 0
 
     async def distinct_keywords(self) -> list[str]:
-        """Уникальные ключевые слова всех подписок — по ним воркер ходит в hh.ru.
+        """Уникальные ключевые слова всех подписок — по ним сборщик ходит в источники.
 
-        Если на "python" подписаны 100 человек, запрос в hh.ru всё равно будет один.
+        Если на "python" подписаны 100 человек, запрос к каждому источнику всё равно будет один.
         """
         result = await self.session.scalars(
             select(Subscription.keyword).distinct().order_by(Subscription.keyword)

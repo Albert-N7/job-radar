@@ -5,7 +5,8 @@ from pydantic import BaseModel, ConfigDict
 
 class VacancyResponse(BaseModel):
     id: int
-    hh_id: str
+    source: str
+    external_id: str
     title: str
     company: str
     salary_from: int | None

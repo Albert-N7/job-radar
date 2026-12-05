@@ -6,32 +6,35 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.vacancy import Vacancy
 
+# asyncpg ограничивает число параметров в одном запросе (32767): 1000 строк × 9 колонок — с запасом
+INSERT_CHUNK_SIZE = 1000
+
 
 class VacancyRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
     async def bulk_insert_ignore_duplicates(self, rows: list[dict]) -> int:
-        """Сохраняет пачку вакансий одним запросом, пропуская уже существующие.
+        """Сохраняет вакансии, пропуская уже существующие. Возвращает число новых.
 
-        INSERT ... ON CONFLICT (hh_id) DO NOTHING — идемпотентная операция:
+        INSERT ... ON CONFLICT (source, external_id) DO NOTHING — идемпотентная операция:
         повторный сбор тех же вакансий ничего не дублирует и не падает с IntegrityError.
         RETURNING id возвращает только реально вставленные строки — так считаем новые.
         """
-        if not rows:
-            return 0
         # Внутри одной пачки тоже могут быть дубли (одна вакансия на двух страницах выдачи):
         # PostgreSQL не позволит одному INSERT затронуть строку дважды — убираем их заранее.
-        unique_rows = list({row["hh_id"]: row for row in rows}.values())
+        unique_rows = list({(row["source"], row["external_id"]): row for row in rows}.values())
 
-        stmt = (
-            insert(Vacancy)
-            .values(unique_rows)
-            .on_conflict_do_nothing(index_elements=[Vacancy.hh_id])
-            .returning(Vacancy.id)
-        )
-        result = await self.session.execute(stmt)
-        inserted = len(result.scalars().all())
+        inserted = 0
+        for start in range(0, len(unique_rows), INSERT_CHUNK_SIZE):
+            stmt = (
+                insert(Vacancy)
+                .values(unique_rows[start : start + INSERT_CHUNK_SIZE])
+                .on_conflict_do_nothing(index_elements=[Vacancy.source, Vacancy.external_id])
+                .returning(Vacancy.id)
+            )
+            result = await self.session.execute(stmt)
+            inserted += len(result.scalars().all())
         await self.session.commit()
         return inserted
 
@@ -39,6 +42,7 @@ class VacancyRepository:
         self,
         *,
         search: str | None = None,
+        source: str | None = None,
         min_salary: int | None = None,
         limit: int = 20,
         offset: int = 0,
@@ -46,6 +50,8 @@ class VacancyRepository:
         query = select(Vacancy)
         if search:
             query = query.where(Vacancy.title.ilike(f"%{search}%"))
+        if source:
+            query = query.where(Vacancy.source == source)
         if min_salary is not None:
             # Подходит, если верхняя (или единственная нижняя) граница вилки не ниже порога
             query = query.where(

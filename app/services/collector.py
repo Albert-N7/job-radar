@@ -1,24 +1,33 @@
-"""Сбор вакансий с hh.ru в базу.
+"""Сбор вакансий из всех источников в базу.
 
-Эта функция не знает, кто её вызвал: CLI-команда сейчас, Celery-задача на следующем этапе.
-Поэтому сессия БД и клиент hh.ru передаются снаружи (dependency injection) —
-так их легко подменить в тестах.
+Как устроено:
+1. Для каждой пары (источник, ключевое слово) вакансии скачиваются КОНКУРЕНТНО
+   (asyncio.gather), а семафор ограничивает число одновременных запросов, чтобы не нагружать сайты.
+2. Сохранение в БД идет ПОСЛЕДОВАТЕЛЬНО: одну AsyncSession нельзя использовать
+   из нескольких корутин одновременно.
+3. Сбой одной пары не останавливает остальные — ошибка попадает в отчет.
+
+Функции не знают, кто их вызвал (CLI сейчас, Celery на следующем этапе):
+источники и репозиторий передаются снаружи, поэтому их легко подменить в тестах.
 """
 
+import asyncio
 import logging
 from dataclasses import dataclass, field
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.repositories.subscription import SubscriptionRepository
 from app.repositories.vacancy import VacancyRepository
-from app.services.hh_client import HHAuthError, HHClient, HHClientError
+from app.services.sources import SourceError, VacancyData, VacancySource
 
 logger = logging.getLogger(__name__)
 
 
 @dataclass
-class KeywordResult:
+class FetchResult:
+    source: str
     keyword: str
     fetched: int = 0
     inserted: int = 0
@@ -27,66 +36,73 @@ class KeywordResult:
 
 @dataclass
 class CollectResult:
-    keywords: list[KeywordResult] = field(default_factory=list)
+    items: list[FetchResult] = field(default_factory=list)
 
     @property
     def total_fetched(self) -> int:
-        return sum(k.fetched for k in self.keywords)
+        return sum(r.fetched for r in self.items)
 
     @property
     def total_inserted(self) -> int:
-        return sum(k.inserted for k in self.keywords)
+        return sum(r.inserted for r in self.items)
+
+    @property
+    def has_errors(self) -> bool:
+        return any(r.error for r in self.items)
 
 
-async def collect_for_keyword(
-    keyword: str,
-    *,
-    client: HHClient,
-    vacancy_repo: VacancyRepository,
-) -> KeywordResult:
-    result = KeywordResult(keyword=keyword)
-    batch: list[dict] = []
-
-    async for item in client.iter_vacancies(keyword):
-        batch.append(item.to_vacancy_data())
-        result.fetched += 1
-        if len(batch) >= 100:  # сохраняем пачками, а не по одной строке
-            result.inserted += await vacancy_repo.bulk_insert_ignore_duplicates(batch)
-            batch.clear()
-
-    result.inserted += await vacancy_repo.bulk_insert_ignore_duplicates(batch)
-    return result
+async def _fetch(
+    source: VacancySource, keyword: str, semaphore: asyncio.Semaphore
+) -> tuple[FetchResult, list[VacancyData]]:
+    result = FetchResult(source=source.name, keyword=keyword)
+    async with semaphore:
+        try:
+            vacancies = [vacancy async for vacancy in source.fetch(keyword)]
+        except SourceError as exc:
+            logger.error("%s / '%s': %s", source.name, keyword, exc)
+            result.error = str(exc)
+            return result, []
+    result.fetched = len(vacancies)
+    return result, vacancies
 
 
 async def collect_vacancies(
+    *,
+    sources: list[VacancySource],
+    keywords: list[str],
+    vacancy_repo: VacancyRepository,
+    concurrency: int = settings.COLLECT_CONCURRENCY,
+) -> CollectResult:
+    semaphore = asyncio.Semaphore(concurrency)
+    fetched = await asyncio.gather(
+        *(_fetch(source, keyword, semaphore) for keyword in keywords for source in sources)
+    )
+
+    collect_result = CollectResult()
+    for result, vacancies in fetched:
+        if vacancies:
+            result.inserted = await vacancy_repo.bulk_insert_ignore_duplicates(
+                [vacancy.as_row() for vacancy in vacancies]
+            )
+        logger.info(
+            "%s / '%s': получено %d, новых %d",
+            result.source, result.keyword, result.fetched, result.inserted,
+        )
+        collect_result.items.append(result)
+    return collect_result
+
+
+async def collect_for_subscriptions(
     session: AsyncSession,
-    client: HHClient,
+    sources: list[VacancySource],
     keywords: list[str] | None = None,
 ) -> CollectResult:
-    """Собирает вакансии по указанным ключевым словам или по всем подпискам."""
+    """Собирает вакансии по указанным словам или по уникальным словам всех подписок.
+
+    Если на "python" подписаны 100 человек, запрос к каждому источнику всё равно будет один.
+    """
     if keywords is None:
         keywords = await SubscriptionRepository(session).distinct_keywords()
-
-    vacancy_repo = VacancyRepository(session)
-    result = CollectResult()
-
-    for keyword in keywords:
-        try:
-            keyword_result = await collect_for_keyword(
-                keyword, client=client, vacancy_repo=vacancy_repo
-            )
-        except HHAuthError:
-            # Проблема с токеном касается всех запросов — продолжать бессмысленно
-            raise
-        except HHClientError as exc:
-            # Сбой по одному слову не должен останавливать сбор по остальным
-            logger.error("Не удалось собрать вакансии по '%s': %s", keyword, exc)
-            keyword_result = KeywordResult(keyword=keyword, error=str(exc))
-
-        logger.info(
-            "'%s': получено %d, новых %d",
-            keyword, keyword_result.fetched, keyword_result.inserted,
-        )
-        result.keywords.append(keyword_result)
-
-    return result
+    return await collect_vacancies(
+        sources=sources, keywords=keywords, vacancy_repo=VacancyRepository(session)
+    )

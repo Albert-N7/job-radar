@@ -1,4 +1,3 @@
-from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -12,26 +11,33 @@ class Settings(BaseSettings):
     # Включает логирование SQL-запросов. В продакшене должно быть False.
     DEBUG: bool = False
 
-    # --- hh.ru API ---
-    HH_API_URL: str = "https://api.hh.ru"
-    # hh.ru требует User-Agent вида "AppName/1.0 (contact@email)"
-    HH_USER_AGENT: str = "JobRadar/0.1"
-    # Токен приложения с https://dev.hh.ru/admin. Без него поиск упирается в капчу (403).
-    # SecretStr не дает токену случайно попасть в логи и repr()
-    HH_ACCESS_TOKEN: SecretStr | None = None
-    HH_TIMEOUT_SECONDS: float = 10.0
-    HH_MAX_RETRIES: int = 3
-    HH_PER_PAGE: int = 100  # максимум по документации hh.ru
-    HH_MAX_PAGES: int = 5
-    # Искать вакансии, опубликованные за последние N дней (параметр period, максимум 30)
-    HH_SEARCH_PERIOD_DAYS: int = 1
+    # --- HTTP-запросы к источникам вакансий ---
+    # Вежливо представляемся сайтам; можно дописать контакт: "JobRadar/0.1 (you@example.com)"
+    HTTP_USER_AGENT: str = "JobRadar/0.1"
+    HTTP_TIMEOUT_SECONDS: float = 10.0
+    HTTP_MAX_RETRIES: int = 3
+
+    # --- Источники вакансий ---
+    # Через запятую: habr, trudvsem
+    VACANCY_SOURCES: str = "habr,trudvsem"
+    # Сколько страниц выдачи обходить на одно ключевое слово в каждом источнике
+    SOURCE_MAX_PAGES: int = 3
+    # Брать вакансии, обновленные за последние N дней (если источник умеет фильтровать по дате)
+    SEARCH_PERIOD_DAYS: int = 1
+    # Сколько запросов к источникам выполнять одновременно
+    COLLECT_CONCURRENCY: int = 4
 
     @property
     def DATABASE_URL(self) -> str:
         # Формируем ссылку для асинхронного подключения к PostgreSQL через драйвер asyncpg
         return f"postgresql+asyncpg://{self.DB_USER}:{self.DB_PASS}@{self.DB_HOST}:{self.DB_PORT}/{self.DB_NAME}"
 
-    model_config = SettingsConfigDict(env_file=".env")
+    @property
+    def enabled_sources(self) -> list[str]:
+        return [name.strip().lower() for name in self.VACANCY_SOURCES.split(",") if name.strip()]
+
+    # extra="ignore": лишние переменные в .env (например, от старых версий) не роняют запуск
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 
 settings = Settings()

@@ -1,7 +1,7 @@
 [project]
 name = "job-radar"
 version = "0.1.0"
-description = "Async FastAPI service for monitoring IT vacancies from hh.ru with Telegram notifications"
+description = "Async FastAPI service that collects IT vacancies from Habr Career and Trudvsem and sends Telegram notifications"
 readme = "README.md"
 authors = [
     { name = "Albert", email = "nigmatulinalbert7@gmail.com" }
@@ -10,6 +10,7 @@ requires-python = ">=3.12"
 dependencies = [
     "alembic>=1.20.1",
     "asyncpg>=0.32.0",
+    "defusedxml>=0.7.1",
     "fastapi>=0.149.0",
     "greenlet>=3.5.6",
     "httpx>=0.29.0",

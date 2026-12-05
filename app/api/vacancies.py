@@ -19,11 +19,14 @@ def get_repository(db: Annotated[AsyncSession, Depends(get_db)]) -> VacancyRepos
 async def list_vacancies(
     repo: Annotated[VacancyRepository, Depends(get_repository)],
     search: Annotated[str | None, Query(min_length=2, description="Поиск по названию")] = None,
+    source: Annotated[str | None, Query(description="Источник: habr, trudvsem")] = None,
     min_salary: Annotated[int | None, Query(ge=0, description="Минимальная зарплата")] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
 ):
-    items, total = await repo.paginate(search=search, min_salary=min_salary, limit=limit, offset=offset)
+    items, total = await repo.paginate(
+        search=search, source=source, min_salary=min_salary, limit=limit, offset=offset
+    )
     return Page[VacancyResponse](
         items=[VacancyResponse.model_validate(item) for item in items],
         total=total,
