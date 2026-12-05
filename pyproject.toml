@@ -1,7 +1,7 @@
 [project]
 name = "job-radar"
 version = "0.1.0"
-description = "Add your description here"
+description = "Async FastAPI service for monitoring IT vacancies from hh.ru with Telegram notifications"
 readme = "README.md"
 authors = [
     { name = "Albert", email = "nigmatulinalbert7@gmail.com" }
