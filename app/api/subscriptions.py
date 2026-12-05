@@ -58,7 +58,7 @@ async def list_subscriptions(
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
 ):
-    items, total = await repo.list(telegram_chat_id=telegram_chat_id, limit=limit, offset=offset)
+    items, total = await repo.paginate(telegram_chat_id=telegram_chat_id, limit=limit, offset=offset)
     return Page[SubscriptionResponse](
         items=[SubscriptionResponse.model_validate(item) for item in items],
         total=total,

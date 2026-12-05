@@ -21,7 +21,9 @@ API hh.ru и присылает в Telegram новые подходящие ва
 | Конфигурация | pydantic-settings, `.env` |
 | Инфраструктура | Docker, Docker Compose |
 | Менеджер зависимостей | [uv](https://docs.astral.sh/uv/) |
-| В планах | Celery + Redis, httpx, aiogram 3, pytest |
+| HTTP-клиент | httpx (async), ретраи с экспоненциальной задержкой |
+| Тесты | pytest, pytest-asyncio, respx |
+| В планах | Celery + Redis, aiogram 3 |
 
 ## Архитектура
 
@@ -31,8 +33,8 @@ API hh.ru и присылает в Telegram новые подходящие ва
             └──────────────┘                 │   PostgreSQL    │
                                              │                 │
             ┌──────────────┐   опрос hh.ru   │  subscriptions  │
-            │ Celery worker│────────────────▶│  vacancies      │
-            │  (в планах)  │                 │  sent_notif.    │
+            │ Сборщик (CLI,│────────────────▶│  vacancies      │
+            │ Celery—план) │                 │  sent_notif.    │
             └──────┬───────┘                 └─────────────────┘
                    │ новые вакансии
                    ▼
@@ -50,8 +52,10 @@ app/
 ├── schemas/          # Pydantic-схемы запросов и ответов
 ├── repositories/     # Доступ к данным: весь SQL живёт здесь
 ├── models/           # SQLAlchemy-модели (таблицы)
-└── services/         # Бизнес-логика: парсер hh.ru, Telegram (в разработке)
+├── services/         # Бизнес-логика: клиент hh.ru, сборщик вакансий
+└── cli.py            # Консольные команды (python -m app.cli)
 migrations/           # Миграции Alembic
+tests/                # Юнит-тесты (pytest)
 ```
 
 ## Ключевые решения
@@ -63,6 +67,13 @@ migrations/           # Миграции Alembic
   (`"  Python "` → `python`), поэтому одинаковые подписки не плодятся из-за регистра.
 - **Журнал отправленных уведомлений.** Таблица `sent_notifications` с уникальной парой
   `(subscription_id, vacancy_id)` гарантирует, что одна вакансия не придёт пользователю дважды.
+- **Идемпотентный сбор вакансий.** Пачка вакансий сохраняется одним `INSERT … ON CONFLICT (hh_id) DO NOTHING RETURNING id`:
+  повторный запуск ничего не дублирует, а `RETURNING` показывает, сколько вакансий действительно новые.
+- **Устойчивый клиент hh.ru.** Таймауты, повторы с экспоненциальной задержкой и учётом `Retry-After`
+  только для временных ошибок (сеть, `429`, `5xx`); `4xx` не повторяются. Учтено ограничение hh.ru на глубину выдачи (2000).
+  Ошибка по одному ключевому слову не останавливает сбор по остальным.
+- **Один запрос на ключевое слово.** Сборщик ходит в hh.ru по уникальным ключевым словам подписок,
+  а не по каждой подписке.
 - **Repository-слой.** Роуты не содержат SQL — его можно переиспользовать в фоновом воркере и подменять в тестах.
 - **Честный health check.** `/health` возвращает `503`, если база недоступна, — это пригодится для Docker healthcheck и мониторинга.
 - **Секреты вне репозитория.** И приложение, и `docker-compose.yml` читают учётные данные из `.env`; в Git лежит только шаблон `.env.example`.
@@ -95,7 +106,20 @@ uv run python -m uvicorn app.main:app --reload
 > Форма `python -m ...` используется намеренно: на Windows `uv run alembic` может падать,
 > если в пути к проекту есть не-ASCII символы (например, кириллица в имени пользователя).
 
-После запуска:
+Сбор вакансий с hh.ru (нужен токен приложения, см. ниже):
+
+```bash
+uv run python -m app.cli collect               # по ключевым словам всех подписок
+uv run python -m app.cli collect -k python     # по конкретному слову
+```
+
+Тесты:
+
+```bash
+uv run python -m pytest
+```
+
+После запуска API:
 - API: http://127.0.0.1:8000
 - Swagger UI: http://127.0.0.1:8000/docs
 
@@ -109,6 +133,7 @@ uv run python -m uvicorn app.main:app --reload
 | `GET` | `/subscriptions/{id}` | Получить подписку |
 | `PATCH` | `/subscriptions/{id}` | Частично обновить (например, `min_salary`) |
 | `DELETE` | `/subscriptions/{id}` | Удалить подписку |
+| `GET` | `/vacancies/` | Собранные вакансии: поиск по названию (`search`), `min_salary`, пагинация |
 
 Пример:
 
@@ -138,15 +163,29 @@ curl -X POST http://127.0.0.1:8000/subscriptions/ \
 | `DB_PASS` | Пароль БД | — |
 | `DB_NAME` | Имя базы | `job_radar` |
 | `DEBUG` | Логировать SQL-запросы | `false` |
+| `HH_USER_AGENT` | Имя приложения и почта для связи (требование hh.ru) | `JobRadar/0.1 (you@example.com)` |
+| `HH_ACCESS_TOKEN` | Токен приложения hh.ru | — |
+| `HH_MAX_PAGES` | Сколько страниц выдачи (по 100 вакансий) обходить на слово | `5` |
+| `HH_SEARCH_PERIOD_DAYS` | Искать вакансии за последние N дней | `1` |
+
+### Токен hh.ru
+
+Без токена поиск вакансий в API hh.ru упирается в капчу и отвечает `403`.
+
+1. Зарегистрируйте приложение на [dev.hh.ru](https://dev.hh.ru) (после одобрения появятся `client_id` и `client_secret`).
+2. Скопируйте токен приложения со страницы [dev.hh.ru/admin](https://dev.hh.ru/admin).
+3. Укажите его в `.env` как `HH_ACCESS_TOKEN`.
 
 ## Roadmap
 
 - [x] Асинхронное подключение к PostgreSQL, модели и миграции Alembic
 - [x] CRUD API подписок с пагинацией и repository-слоем
 - [x] Схема БД для дедупликации уведомлений
-- [ ] Асинхронный клиент API hh.ru (httpx, ретраи, таймауты) и сохранение через `INSERT … ON CONFLICT DO NOTHING`
+- [x] Асинхронный клиент API hh.ru (httpx, ретраи, таймауты) и сохранение через `INSERT … ON CONFLICT DO NOTHING`
+- [x] Юнит-тесты клиента hh.ru и разбора ответа (pytest, respx)
 - [ ] Периодический опрос через Celery + Redis + Celery Beat
 - [ ] Telegram-бот на aiogram 3 (`/subscribe python 200000`)
-- [ ] Тесты: pytest, pytest-asyncio, httpx.AsyncClient
+- [ ] Интеграционные тесты API и репозиториев на тестовой БД (httpx.AsyncClient)
+- [ ] Учёт валюты при сравнении зарплаты с `min_salary`
 - [ ] Линтеры и типизация: ruff, mypy, pre-commit
 - [ ] Dockerfile для приложения и CI в GitHub Actions

@@ -30,7 +30,7 @@ class SubscriptionRepository:
     async def get_by_id(self, subscription_id: int) -> Subscription | None:
         return await self.session.get(Subscription, subscription_id)
 
-    async def list(
+    async def paginate(
         self,
         *,
         telegram_chat_id: int | None = None,
@@ -49,6 +49,16 @@ class SubscriptionRepository:
             query.order_by(Subscription.id).limit(limit).offset(offset)
         )
         return result.all(), total or 0
+
+    async def distinct_keywords(self) -> list[str]:
+        """Уникальные ключевые слова всех подписок — по ним воркер ходит в hh.ru.
+
+        Если на "python" подписаны 100 человек, запрос в hh.ru всё равно будет один.
+        """
+        result = await self.session.scalars(
+            select(Subscription.keyword).distinct().order_by(Subscription.keyword)
+        )
+        return list(result.all())
 
     async def update(self, subscription: Subscription, **fields) -> Subscription:
         for name, value in fields.items():
