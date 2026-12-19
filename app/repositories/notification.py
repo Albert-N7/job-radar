@@ -73,10 +73,7 @@ class NotificationRepository:
             return
         await self.session.execute(
             insert(SentNotification)
-            .values([
-                {"subscription_id": subscription_id, "vacancy_id": vacancy_id}
-                for vacancy_id in vacancy_ids
-            ])
+            .values([{"subscription_id": subscription_id, "vacancy_id": vacancy_id} for vacancy_id in vacancy_ids])
             .on_conflict_do_nothing()
         )
         await self.session.commit()

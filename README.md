@@ -5,6 +5,7 @@
 из нескольких источников — [Хабр Карьера](https://career.habr.com) и [Работа России](https://trudvsem.ru) —
 и присылает в Telegram новые подходящие, не повторяя уже отправленные.
 
+[![CI](https://github.com/Albert-N7/job-radar/actions/workflows/ci.yml/badge.svg)](https://github.com/Albert-N7/job-radar/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)
@@ -26,7 +27,8 @@
 | Менеджер зависимостей | [uv](https://docs.astral.sh/uv/) |
 | Источники вакансий | Хабр Карьера (RSS/XML, defusedxml), Работа России (открытый JSON API) |
 | HTTP-клиент | httpx (async), ретраи с экспоненциальной задержкой |
-| Тесты | pytest, pytest-asyncio, respx; SQL проверяется на настоящем PostgreSQL |
+| Тесты | pytest, pytest-asyncio, respx, httpx.AsyncClient; SQL проверяется на настоящем PostgreSQL |
+| Качество кода | ruff (линтер и форматтер), mypy в строгом режиме, pre-commit, GitHub Actions |
 
 ## Архитектура
 
@@ -62,6 +64,7 @@ app/
 └── cli.py            # Консольные команды (python -m app.cli)
 migrations/           # Миграции Alembic
 tests/                # Юнит-тесты и тесты на PostgreSQL (pytest)
+.github/workflows/    # CI: ruff, mypy, тесты, миграции, сборка образа
 ```
 
 ## Ключевые решения
@@ -106,6 +109,8 @@ tests/                # Юнит-тесты и тесты на PostgreSQL (pytes
 - **Асинхронная операция в API.** `POST /collect/` не ждёт минутный сбор, а отвечает `202 Accepted` с id задачи;
   статус — через `GET /collect/{task_id}`. Эндпоинты объявлены через `def`: синхронные вызовы Celery выполняются в пуле потоков
   и не блокируют цикл событий.
+- **Зависимости через протоколы.** Сборщику и рассылке нужен не конкретный `VacancyRepository`, а «что-то с методом
+  `save_found`» (`typing.Protocol`). Настоящий репозиторий и заглушка в тестах подходят без наследования, а mypy это проверяет.
 - **Repository-слой.** Роуты не содержат SQL — его можно переиспользовать в фоновом воркере и подменять в тестах.
 - **Честный health check.** `/health` возвращает `503`, если база недоступна, — это пригодится для Docker healthcheck и мониторинга.
 - **Секреты вне репозитория.** И приложение, и `docker-compose.yml` читают учётные данные из `.env`; в Git лежит только шаблон `.env.example`.
@@ -187,8 +192,22 @@ curl http://127.0.0.1:8000/collect/<task_id>
 uv run python -m pytest
 ```
 
-Тесты SQL-запросов и бота используют отдельную базу `job_radar_test`, она создаётся автоматически.
-Если PostgreSQL не запущен, эти тесты пропускаются.
+Тесты SQL-запросов, REST API и бота используют отдельную базу `job_radar_test`, она создаётся автоматически.
+Если PostgreSQL не запущен, эти тесты пропускаются; в CI они в этом случае падают.
+
+### Качество кода
+
+```bash
+uv run pre-commit install           # один раз: проверки будут запускаться перед каждым коммитом
+uv run pre-commit run --all-files   # прогнать все проверки вручную
+uv run ruff check --fix             # линтер
+uv run ruff format                  # форматирование
+uv run python -m mypy               # проверка типов
+```
+
+Перед коммитом pre-commit запускает ruff, mypy и проверяет, что `uv.lock` соответствует `pyproject.toml`
+и что в коде нет токена Telegram-бота. На каждый push GitHub Actions повторяет эти проверки, запускает тесты
+на PostgreSQL, проверяет миграции (применение, откат и соответствие моделям) и собирает Docker-образ.
 
 После запуска API:
 - API: http://127.0.0.1:8000
@@ -272,7 +291,9 @@ curl -X POST http://127.0.0.1:8000/subscriptions/ \
 - [x] Dockerfile и запуск всего стека через Docker Compose
 - [x] Telegram-бот на aiogram 3 и рассылка новых вакансий
 - [x] Тесты подбора вакансий и команд бота на настоящем PostgreSQL
-- [ ] Интеграционные тесты REST API (httpx.AsyncClient)
+- [x] Интеграционные тесты REST API (httpx.AsyncClient)
 - [ ] Учёт валюты при сравнении зарплаты с `min_salary`
-- [ ] Линтеры и типизация: ruff, mypy, pre-commit
-- [ ] CI в GitHub Actions
+- [x] Линтеры и типизация: ruff, mypy (strict), pre-commit
+- [x] CI в GitHub Actions
+- [ ] Авторизация в REST API
+- [ ] Очистка старых вакансий

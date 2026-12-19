@@ -23,9 +23,9 @@ class FakeSubscriptionRepository:
     async def list_active(self):
         return self.subscriptions
 
-    async def set_active_for_chat(self, chat_id: int, is_active: bool) -> int:
+    async def set_active_for_chat(self, telegram_chat_id: int, is_active: bool) -> int:
         assert is_active is False
-        self.deactivated.append(chat_id)
+        self.deactivated.append(telegram_chat_id)
         return 1
 
 
@@ -70,9 +70,7 @@ async def run(subscriptions, pending, errors=None, batch_size=10):
 
 
 async def test_sends_one_digest_per_subscription_and_marks_as_sent():
-    result, _, repo, sender = await run(
-        [subscription(1, 100), subscription(2, 200)], {1: [vacancy(10), vacancy(11)]}
-    )
+    result, _, repo, sender = await run([subscription(1, 100), subscription(2, 200)], {1: [vacancy(10), vacancy(11)]})
     assert [chat for chat, _ in sender.messages] == [100]  # по второй подписке новостей нет
     assert "V10" in sender.messages[0][1] and "V11" in sender.messages[0][1]
     assert repo.sent == {1: [10, 11]}

@@ -28,9 +28,7 @@ def test_format_salary(args, expected):
 
 
 def test_external_text_is_escaped():
-    text = format_vacancy(
-        vacancy(title="C++ <b>&</b>", company="<script>", url='https://example.com/?a=1&b="2"')
-    )
+    text = format_vacancy(vacancy(title="C++ <b>&</b>", company="<script>", url='https://example.com/?a=1&b="2"'))
     assert "C++ &lt;b&gt;&amp;&lt;/b&gt;" in text
     assert "<script>" not in text
     assert 'href="https://example.com/?a=1&amp;b=&quot;2&quot;"' in text
@@ -39,8 +37,12 @@ def test_external_text_is_escaped():
 def test_longest_digest_fits_telegram_limit():
     subscription = Subscription(keyword="k" * 100, min_salary=100_000_000)
     item = vacancy(
-        source="trudvsem", title="&" * 500, company="&" * 500,
-        salary_from=100_000_000, salary_to=200_000_000, salary_currency="RUB",
+        source="trudvsem",
+        title="&" * 500,
+        company="&" * 500,
+        salary_from=100_000_000,
+        salary_to=200_000_000,
+        salary_currency="RUB",
     )
     text = format_digest(subscription, [item] * 15, total=1000)
     # Telegram считает длину после разбора разметки: без тегов и с раскрытыми &amp;

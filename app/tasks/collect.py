@@ -11,6 +11,7 @@
 
 import asyncio
 import logging
+from typing import Any
 
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -34,7 +35,7 @@ logger = logging.getLogger(__name__)
 def collect_vacancies_task(
     keywords: list[str] | None = None,
     sources: list[str] | None = None,
-) -> dict:
+) -> dict[str, Any]:
     with redis_lock("collect_vacancies", settings.COLLECT_LOCK_TIMEOUT_SECONDS) as acquired:
         if not acquired:
             logger.info("Сбор вакансий уже выполняется — запуск пропущен")

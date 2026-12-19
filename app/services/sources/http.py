@@ -11,7 +11,7 @@
 import asyncio
 import logging
 from types import TracebackType
-from typing import Self
+from typing import Any, Self
 
 import httpx
 
@@ -60,7 +60,7 @@ class RetryingHttpClient:
     async def close(self) -> None:
         await self._client.aclose()
 
-    async def get(self, url: str, params: dict | None = None) -> httpx.Response:
+    async def get(self, url: str, params: dict[str, Any] | None = None) -> httpx.Response:
         for attempt in range(self.max_retries + 1):
             try:
                 response = await self._client.get(url, params=params)
@@ -86,7 +86,7 @@ class RetryingHttpClient:
 
     def _backoff(self, attempt: int) -> float:
         # 1, 2, 4, 8... секунд
-        return self.backoff_base * (2**attempt)
+        return self.backoff_base * 2.0**attempt
 
     @staticmethod
     def _retry_after(response: httpx.Response) -> float | None:

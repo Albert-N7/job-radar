@@ -1,0 +1,49 @@
+# Проверки перед каждым коммитом. Установка (один раз): uv run pre-commit install
+# Запустить вручную по всем файлам: uv run pre-commit run --all-files
+# Миграции генерирует Alembic: их не переформатируем
+exclude: ^migrations/versions/
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-toml
+      - id: check-merge-conflict
+      - id: check-added-large-files
+      - id: detect-private-key
+
+  # ruff и mypy запускаются из окружения проекта (uv run): версии те же, что в uv.lock,
+  # и mypy видит установленные библиотеки
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: uv run ruff check --fix --force-exclude
+        language: system
+        types: [python]
+      - id: ruff-format
+        name: ruff format
+        entry: uv run ruff format --force-exclude
+        language: system
+        types: [python]
+      - id: mypy
+        name: mypy
+        entry: uv run python -m mypy
+        language: system
+        types: [python]
+        pass_filenames: false  # проверяем весь проект: ошибка типов может быть в файле, который вызывает измененный
+      - id: uv-lock
+        name: uv.lock соответствует pyproject.toml
+        entry: uv lock --check
+        language: system
+        files: ^(pyproject\.toml|uv\.lock)$
+        pass_filenames: false
+      - id: no-telegram-token
+        name: в коде нет токена Telegram-бота
+        # Формат токена от @BotFather: 123456789:AA... (35 символов после двоеточия)
+        entry: '\b\d{8,10}:[A-Za-z0-9_-]{35}\b'
+        language: pygrep
+        exclude: ^uv\.lock$

@@ -36,15 +36,24 @@ def main() -> None:
 
     collect = sub.add_parser("collect", help="Собрать вакансии из источников")
     collect.add_argument(
-        "-k", "--keyword", action="append", dest="keywords",
+        "-k",
+        "--keyword",
+        action="append",
+        dest="keywords",
         help="Ключевое слово (можно несколько). По умолчанию — слова из подписок",
     )
     collect.add_argument(
-        "-s", "--source", action="append", dest="sources", choices=sorted(SOURCES),
+        "-s",
+        "--source",
+        action="append",
+        dest="sources",
+        choices=sorted(SOURCES),
         help="Источник (можно несколько). По умолчанию — VACANCY_SOURCES из настроек",
     )
     collect.add_argument(
-        "--days", type=int, default=settings.SEARCH_PERIOD_DAYS,
+        "--days",
+        type=int,
+        default=settings.SEARCH_PERIOD_DAYS,
         help="Брать вакансии за последние N дней (где источник это поддерживает)",
     )
 

@@ -10,9 +10,7 @@ class Subscription(Base):
     __tablename__ = "subscriptions"
     # Защита от дубликатов на уровне БД: у одного чата не может быть двух одинаковых подписок.
     # В отличие от проверки через SELECT, это не ломается при одновременных запросах (race condition).
-    __table_args__ = (
-        UniqueConstraint("keyword", "telegram_chat_id", name="uq_subscription_keyword_chat"),
-    )
+    __table_args__ = (UniqueConstraint("keyword", "telegram_chat_id", name="uq_subscription_keyword_chat"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     keyword: Mapped[str] = mapped_column(String(100), index=True)

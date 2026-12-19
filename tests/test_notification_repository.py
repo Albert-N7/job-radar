@@ -1,6 +1,7 @@
 """SQL-подбор вакансий для подписки. Работает на настоящем PostgreSQL (см. conftest.py)."""
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 from sqlalchemy import func, select
@@ -13,7 +14,7 @@ from app.repositories.vacancy import VacancyRepository
 CHAT = 100
 
 
-def vacancy_row(external_id: str, **fields) -> dict:
+def vacancy_row(external_id: str, **fields: Any) -> dict[str, Any]:
     return {
         "source": "habr",
         "external_id": external_id,

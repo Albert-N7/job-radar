@@ -5,8 +5,9 @@
 """
 
 from collections.abc import Sequence
+from typing import Any, cast
 
-from sqlalchemy import func, select, update
+from sqlalchemy import CursorResult, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.subscription import Subscription
@@ -53,9 +54,7 @@ class SubscriptionRepository:
             count_query = count_query.where(Subscription.telegram_chat_id == telegram_chat_id)
 
         total = await self.session.scalar(count_query)
-        result = await self.session.scalars(
-            query.order_by(Subscription.id).limit(limit).offset(offset)
-        )
+        result = await self.session.scalars(query.order_by(Subscription.id).limit(limit).offset(offset))
         return result.all(), total or 0
 
     async def distinct_keywords(self) -> list[str]:
@@ -64,10 +63,7 @@ class SubscriptionRepository:
         Если на "python" подписаны 100 человек, запрос к каждому источнику всё равно будет один.
         """
         result = await self.session.scalars(
-            select(Subscription.keyword)
-            .where(Subscription.is_active)
-            .distinct()
-            .order_by(Subscription.keyword)
+            select(Subscription.keyword).where(Subscription.is_active).distinct().order_by(Subscription.keyword)
         )
         return list(result.all())
 
@@ -80,18 +76,22 @@ class SubscriptionRepository:
 
     async def set_active_for_chat(self, telegram_chat_id: int, is_active: bool) -> int:
         """Включает или выключает все подписки чата. Возвращает, сколько подписок изменилось."""
-        result = await self.session.execute(
-            update(Subscription)
-            .where(
-                Subscription.telegram_chat_id == telegram_chat_id,
-                Subscription.is_active != is_active,
-            )
-            .values(is_active=is_active)
+        # UPDATE возвращает CursorResult с rowcount, но в аннотациях SQLAlchemy этого не видно
+        result = cast(
+            CursorResult[Any],
+            await self.session.execute(
+                update(Subscription)
+                .where(
+                    Subscription.telegram_chat_id == telegram_chat_id,
+                    Subscription.is_active != is_active,
+                )
+                .values(is_active=is_active)
+            ),
         )
         await self.session.commit()
         return result.rowcount
 
-    async def update(self, subscription: Subscription, **fields) -> Subscription:
+    async def update(self, subscription: Subscription, **fields: Any) -> Subscription:
         for name, value in fields.items():
             setattr(subscription, name, value)
         await self.session.commit()

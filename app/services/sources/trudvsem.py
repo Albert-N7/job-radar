@@ -10,6 +10,7 @@
 
 from collections.abc import AsyncIterator
 from datetime import UTC, date, datetime, time, timedelta, timezone
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -22,6 +23,7 @@ MOSCOW_TZ = timezone(timedelta(hours=3))
 
 
 # --- Схемы ответа API (только нужные поля, остальные игнорируются) ---
+
 
 class _Model(BaseModel):
     model_config = ConfigDict(extra="ignore", populate_by_name=True)
@@ -52,10 +54,7 @@ class TrudvsemVacancy(_Model):
             salary_to=self.salary_max or None,
             salary_currency=normalize_currency(self.currency),
             # API отдает только дату публикации — берем начало дня по Москве
-            published_at=(
-                datetime.combine(self.creation_date, time.min, MOSCOW_TZ)
-                if self.creation_date else None
-            ),
+            published_at=(datetime.combine(self.creation_date, time.min, MOSCOW_TZ) if self.creation_date else None),
         )
 
 
@@ -93,7 +92,7 @@ class TrudvsemSource(VacancySource):
     name = "trudvsem"
 
     async def fetch(self, keyword: str) -> AsyncIterator[VacancyData]:
-        params: dict = {"text": keyword, "limit": PAGE_SIZE}
+        params: dict[str, Any] = {"text": keyword, "limit": PAGE_SIZE}
         if self.period_days:
             since = datetime.now(UTC) - timedelta(days=self.period_days)
             params["modifiedFrom"] = since.strftime("%Y-%m-%dT%H:%M:%SZ")

@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from typing import Any
 
 from sqlalchemy import func, literal, or_, select, tuple_
 from sqlalchemy.dialects.postgresql import insert
@@ -15,7 +16,7 @@ class VacancyRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
-    async def save_found(self, rows: list[dict], keyword: str) -> int:
+    async def save_found(self, rows: list[dict[str, Any]], keyword: str) -> int:
         """Сохраняет вакансии, найденные по слову keyword. Возвращает число новых вакансий.
 
         INSERT ... ON CONFLICT (source, external_id) DO NOTHING — идемпотентная операция:
@@ -44,14 +45,10 @@ class VacancyRepository:
 
             # INSERT ... SELECT: id вакансий берет сама БД, без лишней пересылки в Python
             found_ids = select(literal(keyword), Vacancy.id).where(
-                tuple_(Vacancy.source, Vacancy.external_id).in_(
-                    [(row["source"], row["external_id"]) for row in chunk]
-                )
+                tuple_(Vacancy.source, Vacancy.external_id).in_([(row["source"], row["external_id"]) for row in chunk])
             )
             await self.session.execute(
-                insert(VacancyKeyword)
-                .from_select(["keyword", "vacancy_id"], found_ids)
-                .on_conflict_do_nothing()
+                insert(VacancyKeyword).from_select(["keyword", "vacancy_id"], found_ids).on_conflict_do_nothing()
             )
         await self.session.commit()
         return inserted
@@ -67,19 +64,16 @@ class VacancyRepository:
     ) -> tuple[Sequence[Vacancy], int]:
         query = select(Vacancy)
         if search:
-            query = query.where(Vacancy.title.ilike(f"%{search}%"))
+            # autoescape: "%" и "_" в запросе ищутся как обычные символы, а не как шаблоны LIKE
+            query = query.where(Vacancy.title.icontains(search, autoescape=True))
         if source:
             query = query.where(Vacancy.source == source)
         if min_salary is not None:
             # Подходит, если верхняя (или единственная нижняя) граница вилки не ниже порога
-            query = query.where(
-                or_(Vacancy.salary_to >= min_salary, Vacancy.salary_from >= min_salary)
-            )
+            query = query.where(or_(Vacancy.salary_to >= min_salary, Vacancy.salary_from >= min_salary))
 
         total = await self.session.scalar(select(func.count()).select_from(query.subquery()))
         result = await self.session.scalars(
-            query.order_by(Vacancy.published_at.desc().nulls_last(), Vacancy.id.desc())
-            .limit(limit)
-            .offset(offset)
+            query.order_by(Vacancy.published_at.desc().nulls_last(), Vacancy.id.desc()).limit(limit).offset(offset)
         )
         return result.all(), total or 0

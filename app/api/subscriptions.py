@@ -15,6 +15,7 @@ router = APIRouter(prefix="/subscriptions", tags=["Subscriptions"])
 
 # --- Зависимости (Dependency Injection) ---
 
+
 def get_repository(db: Annotated[AsyncSession, Depends(get_db)]) -> SubscriptionRepository:
     return SubscriptionRepository(db)
 
@@ -34,8 +35,9 @@ SubscriptionDep = Annotated[Subscription, Depends(get_subscription_or_404)]
 
 # --- Эндпоинты ---
 
+
 @router.post("/", response_model=SubscriptionResponse, status_code=status.HTTP_201_CREATED)
-async def create_subscription(payload: SubscriptionCreate, repo: RepoDep):
+async def create_subscription(payload: SubscriptionCreate, repo: RepoDep) -> Subscription:
     try:
         return await repo.create(
             keyword=payload.keyword,
@@ -48,7 +50,7 @@ async def create_subscription(payload: SubscriptionCreate, repo: RepoDep):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Такая подписка уже существует",
-        )
+        ) from None  # для клиента это ожидаемый ответ, а не сбой: исходная ошибка не нужна
 
 
 @router.get("/", response_model=Page[SubscriptionResponse])
@@ -57,7 +59,7 @@ async def list_subscriptions(
     telegram_chat_id: Annotated[int | None, Query(description="Фильтр по чату")] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
-):
+) -> Page[SubscriptionResponse]:
     items, total = await repo.paginate(telegram_chat_id=telegram_chat_id, limit=limit, offset=offset)
     return Page[SubscriptionResponse](
         items=[SubscriptionResponse.model_validate(item) for item in items],
@@ -68,17 +70,19 @@ async def list_subscriptions(
 
 
 @router.get("/{subscription_id}", response_model=SubscriptionResponse)
-async def get_subscription(subscription: SubscriptionDep):
+async def get_subscription(subscription: SubscriptionDep) -> Subscription:
     return subscription
 
 
 @router.patch("/{subscription_id}", response_model=SubscriptionResponse)
-async def update_subscription(payload: SubscriptionUpdate, subscription: SubscriptionDep, repo: RepoDep):
+async def update_subscription(
+    payload: SubscriptionUpdate, subscription: SubscriptionDep, repo: RepoDep
+) -> Subscription:
     # exclude_unset=True: меняем только те поля, которые клиент реально прислал
     return await repo.update(subscription, **payload.model_dump(exclude_unset=True))
 
 
 @router.delete("/{subscription_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_subscription(subscription: SubscriptionDep, repo: RepoDep):
+async def delete_subscription(subscription: SubscriptionDep, repo: RepoDep) -> Response:
     await repo.delete(subscription)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -10,7 +10,7 @@ from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
 from dataclasses import asdict, dataclass
 from datetime import datetime
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from app.services.sources.http import RetryingHttpClient
 
@@ -33,7 +33,7 @@ class VacancyData:
     salary_currency: str | None = None
     published_at: datetime | None = None
 
-    def as_row(self) -> dict:
+    def as_row(self) -> dict[str, Any]:
         """Строка для INSERT с обрезкой под размеры колонок."""
         row = asdict(self)
         row["title"] = self.title[:255]

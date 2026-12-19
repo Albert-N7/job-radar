@@ -15,14 +15,10 @@ class SentNotification(Base):
     """
 
     __tablename__ = "sent_notifications"
-    __table_args__ = (
-        UniqueConstraint("subscription_id", "vacancy_id", name="uq_notification_sub_vacancy"),
-    )
+    __table_args__ = (UniqueConstraint("subscription_id", "vacancy_id", name="uq_notification_sub_vacancy"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     # ondelete="CASCADE": удалили подписку — удаляется и ее история уведомлений
-    subscription_id: Mapped[int] = mapped_column(
-        ForeignKey("subscriptions.id", ondelete="CASCADE"), index=True
-    )
+    subscription_id: Mapped[int] = mapped_column(ForeignKey("subscriptions.id", ondelete="CASCADE"), index=True)
     vacancy_id: Mapped[int] = mapped_column(ForeignKey("vacancies.id", ondelete="CASCADE"))
     sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

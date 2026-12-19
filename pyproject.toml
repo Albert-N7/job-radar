@@ -23,9 +23,13 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "mypy>=2.5.0",
+    "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "respx>=0.23.1",
+    "ruff>=0.17.8",
+    "types-defusedxml>=0.7.0.20260504",
 ]
 
 
@@ -35,3 +39,58 @@ dev = [
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+extend-exclude = ["migrations/versions"]  # файлы генерирует Alembic
+
+[tool.ruff.format]
+line-ending = "lf"  # как в .gitattributes: одинаково на Windows, Linux и в CI
+
+[tool.ruff.lint]
+select = [
+    "E", "W",   # pycodestyle: стиль
+    "F",        # pyflakes: неиспользуемые импорты и переменные, опечатки в именах
+    "I",        # isort: порядок импортов
+    "B",        # bugbear: частые ошибки (изменяемые значения по умолчанию и т. п.)
+    "UP",       # pyupgrade: современный синтаксис Python 3.12
+    "SIM",      # упрощение кода
+    "ASYNC",    # ошибки в async-коде (блокирующие вызовы в корутинах)
+    "S",        # bandit: безопасность
+    "RUF",      # правила самого ruff
+]
+ignore = [
+    "RUF001", "RUF002", "RUF003",  # кириллица в строках и комментариях — это не опечатка
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = [
+    "S101",  # assert — основа pytest
+    "S105", "S106",  # тестовые "пароли" и токены
+]
+
+[tool.mypy]
+python_version = "3.12"
+files = ["app", "tests"]
+plugins = ["pydantic.mypy"]
+strict = true
+warn_unreachable = true
+# Тесты и так проверяют поведение, а аннотации у каждой фикстуры только загромождают код
+[[tool.mypy.overrides]]
+module = "tests.*"
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+disallow_untyped_calls = false
+check_untyped_defs = true  # тела функций без аннотаций всё равно проверяются
+
+# У Celery и asyncpg нет аннотаций типов: значения из них считаются Any
+[[tool.mypy.overrides]]
+module = ["celery.*", "kombu.*", "asyncpg.*"]
+ignore_missing_imports = true
+
+# Декораторы Celery без типов: задачи всё равно проверяются тестами
+[[tool.mypy.overrides]]
+module = "app.tasks.*"
+disallow_untyped_decorators = false

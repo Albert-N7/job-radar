@@ -1,3 +1,5 @@
+from typing import Annotated
+
 from fastapi import Depends, FastAPI
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
@@ -20,8 +22,9 @@ app.include_router(vacancies_router)
 app.include_router(collect_router)
 
 
-@app.get("/health", tags=["System"])
-async def health_check(db: AsyncSession = Depends(get_db)):
+# response_model=None: функция возвращает то словарь, то готовый JSONResponse, и строить схему по аннотации не нужно
+@app.get("/health", tags=["System"], response_model=None)
+async def health_check(db: Annotated[AsyncSession, Depends(get_db)]) -> dict[str, str] | JSONResponse:
     # Тестовый SQL-запрос: если база недоступна, честно отвечаем 503, а не падаем с 500
     try:
         await db.execute(text("SELECT 1"))

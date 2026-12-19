@@ -1,4 +1,5 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Set
+from typing import Any
 
 from app.services.collector import collect_vacancies
 from app.services.sources.base import SourceError, VacancyData, VacancySource
@@ -7,7 +8,7 @@ from app.services.sources.base import SourceError, VacancyData, VacancySource
 class FakeSource(VacancySource):
     """Источник-заглушка: отдает заранее заданные вакансии или падает."""
 
-    def __init__(self, name: str, data: dict[str, list[str]], fail_on: set[str] = frozenset()):
+    def __init__(self, name: str, data: dict[str, list[str]], fail_on: Set[str] = frozenset()):
         super().__init__(http=None, max_pages=1)  # type: ignore[arg-type]
         self.name = name  # type: ignore[misc]
         self.data = data
@@ -17,19 +18,17 @@ class FakeSource(VacancySource):
         if keyword in self.fail_on:
             raise SourceError(f"{self.name} недоступен")
         for external_id in self.data.get(keyword, []):
-            yield VacancyData(
-                source=self.name, external_id=external_id, title="T", company="C", url="https://x"
-            )
+            yield VacancyData(source=self.name, external_id=external_id, title="T", company="C", url="https://x")
 
 
 class FakeVacancyRepository:
     """Хранит строки в памяти и, как настоящая БД, игнорирует дубли (source, external_id)."""
 
     def __init__(self):
-        self.rows: dict[tuple[str, str], dict] = {}
+        self.rows: dict[tuple[str, str], dict[str, Any]] = {}
         self.found_by: set[tuple[str, str, str]] = set()
 
-    async def save_found(self, rows: list[dict], keyword: str) -> int:
+    async def save_found(self, rows: list[dict[str, Any]], keyword: str) -> int:
         inserted = 0
         for row in rows:
             key = (row["source"], row["external_id"])

@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from typing import Any
 
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -23,7 +24,7 @@ NOTIFY_LOCK_TIMEOUT_SECONDS = 600
     retry_jitter=True,
     max_retries=3,
 )
-def send_notifications_task() -> dict:
+def send_notifications_task() -> dict[str, Any]:
     if not settings.telegram_enabled:
         return {"status": "skipped", "reason": "Не задан TELEGRAM_BOT_TOKEN"}
 
@@ -36,6 +37,8 @@ def send_notifications_task() -> dict:
 
     logger.info(
         "Рассылка завершена: сообщений %d, вакансий %d, ошибок %d",
-        result.messages, result.vacancies, result.failed,
+        result.messages,
+        result.vacancies,
+        result.failed,
     )
     return {"status": "ok", **result.to_dict()}

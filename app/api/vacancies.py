@@ -23,10 +23,8 @@ async def list_vacancies(
     min_salary: Annotated[int | None, Query(ge=0, description="Минимальная зарплата")] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
-):
-    items, total = await repo.paginate(
-        search=search, source=source, min_salary=min_salary, limit=limit, offset=offset
-    )
+) -> Page[VacancyResponse]:
+    items, total = await repo.paginate(search=search, source=source, min_salary=min_salary, limit=limit, offset=offset)
     return Page[VacancyResponse](
         items=[VacancyResponse.model_validate(item) for item in items],
         total=total,

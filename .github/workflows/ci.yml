@@ -1,0 +1,96 @@
+# Проверки на каждый push и pull request: стиль, типы, тесты на настоящем PostgreSQL,
+# соответствие миграций моделям и сборка Docker-образа.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Новый push в ту же ветку отменяет устаревший прогон
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# Workflow только читает код: минимум прав для токена
+permissions:
+  contents: read
+
+env:
+  UV_VERSION: "0.13.10"  # та же версия, что в Dockerfile
+
+jobs:
+  lint:
+    name: Ruff и mypy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - name: Установить зависимости
+        run: uv sync --locked  # упадет, если uv.lock не соответствует pyproject.toml
+      - name: ruff check
+        run: uv run ruff check --output-format=github  # ошибки появятся прямо в строках diff
+      - name: ruff format
+        run: uv run ruff format --check
+      - name: mypy
+        run: uv run python -m mypy
+
+  test:
+    name: Тесты и миграции
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: job_radar
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DB_HOST: localhost
+      DB_PORT: 5432
+      DB_USER: test
+      DB_PASS: test
+      DB_NAME: job_radar
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - name: Установить зависимости
+        run: uv sync --locked
+      - name: Тесты
+        run: uv run python -m pytest -ra  # -ra: в конце список пропущенных тестов и причин
+      - name: Миграции применяются, откатываются и совпадают с моделями
+        run: |
+          uv run python -m alembic upgrade head
+          uv run python -m alembic downgrade base
+          uv run python -m alembic upgrade head
+          uv run python -m alembic check
+
+  docker:
+    name: Сборка Docker-образа
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: docker build
+        run: docker build --tag job-radar:ci .

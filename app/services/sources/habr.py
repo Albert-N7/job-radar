@@ -83,9 +83,7 @@ class HabrCareerSource(VacancySource):
         seen: set[str] = set()
         for page in range(1, self.max_pages + 1):
             try:
-                response = await self.http.get(
-                    HABR_RSS_URL, params={"q": keyword, "type": "all", "page": page}
-                )
+                response = await self.http.get(HABR_RSS_URL, params={"q": keyword, "type": "all", "page": page})
             except HttpRequestError as exc:
                 raise SourceError(f"Хабр Карьера: {exc}") from exc
 

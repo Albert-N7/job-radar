@@ -27,16 +27,17 @@ def format_amount(value: int) -> str:
 
 
 def format_salary(salary_from: int | None, salary_to: int | None, currency: str | None) -> str | None:
-    if salary_from is None and salary_to is None:
-        return None
-    if salary_from is not None and salary_to is not None and salary_from != salary_to:
-        amount = f"{format_amount(salary_from)} – {format_amount(salary_to)}"
-    elif salary_from is not None and salary_to is not None:
-        amount = format_amount(salary_from)
+    if salary_from is not None and salary_to is not None:
+        if salary_from == salary_to:
+            amount = format_amount(salary_from)
+        else:
+            amount = f"{format_amount(salary_from)} – {format_amount(salary_to)}"
     elif salary_from is not None:
         amount = f"от {format_amount(salary_from)}"
-    else:
+    elif salary_to is not None:
         amount = f"до {format_amount(salary_to)}"
+    else:
+        return None
     sign = CURRENCY_SIGNS.get(currency, currency) if currency else None
     return f"{amount} {sign}" if sign else amount
 

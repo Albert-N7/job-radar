@@ -4,7 +4,7 @@
 - юнит-тесты — без сети и БД, работают всегда;
 - тесты с фикстурой `session` — ходят в настоящий PostgreSQL, потому что проверяют сам SQL.
   Для них создается ОТДЕЛЬНАЯ база job_radar_test: рабочие данные тесты не трогают.
-  Если PostgreSQL не запущен, эти тесты пропускаются.
+  Если PostgreSQL не запущен, эти тесты пропускаются (а в CI — падают).
 """
 
 import asyncio
@@ -68,6 +68,9 @@ def database() -> None:
     try:
         asyncio.run(_prepare_database())
     except (OSError, TimeoutError) as exc:
+        # В CI база обязана быть: молча пропущенные тесты выглядели бы как успех
+        if os.environ.get("CI"):
+            pytest.fail(f"PostgreSQL недоступен: {exc}")
         pytest.skip(f"PostgreSQL недоступен: {exc}")
 
 

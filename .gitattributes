@@ -1,0 +1,6 @@
+# Во всех текстовых файлах — LF, как в Linux, где работают Docker и CI.
+# Без этого Git на Windows (core.autocrlf=true) переводит рабочие файлы в CRLF и пишет предупреждения.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary

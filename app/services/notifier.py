@@ -7,17 +7,35 @@ Telegram и наша БД не участвуют в одной транзакц
 """
 
 import logging
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from typing import Protocol
 
 from app.config import settings
 from app.database import standalone_session
+from app.models import Subscription, Vacancy
 from app.repositories.notification import NotificationRepository
 from app.repositories.subscription import SubscriptionRepository
 from app.services.formatting import format_digest
 from app.services.telegram import ChatUnavailableError, SendError, TelegramSender, create_bot
 
 logger = logging.getLogger(__name__)
+
+
+# Протоколы описывают, ЧТО нужно рассылке, а не КТО это делает (принцип инверсии зависимостей).
+# Настоящие репозитории и заглушки в тестах подходят без наследования: важны только методы.
+class SubscriptionStore(Protocol):
+    async def list_active(self) -> Sequence[Subscription]: ...
+
+    async def set_active_for_chat(self, telegram_chat_id: int, is_active: bool) -> int: ...
+
+
+class NotificationStore(Protocol):
+    async def pending_for(
+        self, subscription: Subscription, *, limit: int, fresh_days: int
+    ) -> tuple[Sequence[Vacancy], int]: ...
+
+    async def mark_sent(self, subscription_id: int, vacancy_ids: list[int]) -> None: ...
 
 
 class MessageSender(Protocol):
@@ -33,14 +51,14 @@ class NotifyResult:
     failed: int = 0  # не отправлено, повторим в следующий раз
     deactivated_chats: int = 0  # пользователь заблокировал бота
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, int]:
         return asdict(self)
 
 
 async def send_notifications(
     *,
-    subscription_repo: SubscriptionRepository,
-    notification_repo: NotificationRepository,
+    subscription_repo: SubscriptionStore,
+    notification_repo: NotificationStore,
     sender: MessageSender,
     batch_size: int = settings.NOTIFY_BATCH_SIZE,
     fresh_days: int = settings.NOTIFY_FRESH_DAYS,
@@ -53,9 +71,7 @@ async def send_notifications(
         if chat_id in unavailable_chats:
             continue
 
-        vacancies, total = await notification_repo.pending_for(
-            subscription, limit=batch_size, fresh_days=fresh_days
-        )
+        vacancies, total = await notification_repo.pending_for(subscription, limit=batch_size, fresh_days=fresh_days)
         if not vacancies:
             continue
 

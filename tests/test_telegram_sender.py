@@ -1,4 +1,7 @@
+from typing import cast
+
 import pytest
+from aiogram import Bot
 from aiogram.exceptions import (
     TelegramBadRequest,
     TelegramForbiddenError,
@@ -16,6 +19,10 @@ RETRY = TelegramRetryAfter(method=METHOD, message="Too Many Requests", retry_aft
 
 class FakeBot:
     """Отдает заранее заданные ответы: исключение — бросает, None — успех."""
+
+    def as_bot(self) -> Bot:
+        # TelegramSender ждет Bot; заглушке хватает одного метода send_message
+        return cast(Bot, self)
 
     def __init__(self, *outcomes):
         self.outcomes = list(outcomes)
@@ -36,13 +43,13 @@ def pauses(monkeypatch):
     async def fake_sleep(seconds):
         recorded.append(seconds)
 
-    monkeypatch.setattr(telegram.asyncio, "sleep", fake_sleep)
+    monkeypatch.setattr("app.services.telegram.asyncio.sleep", fake_sleep)
     return recorded
 
 
 async def test_waits_as_long_as_telegram_asks(pauses):
     bot = FakeBot(RETRY, None)
-    await TelegramSender(bot).send(1, "hi")
+    await TelegramSender(bot.as_bot()).send(1, "hi")
     assert bot.calls == 2
     assert pauses[0] == 7
 
@@ -50,7 +57,7 @@ async def test_waits_as_long_as_telegram_asks(pauses):
 async def test_gives_up_after_several_rate_limits():
     bot = FakeBot(RETRY, RETRY, RETRY)
     with pytest.raises(SendError):
-        await TelegramSender(bot).send(1, "hi")
+        await TelegramSender(bot.as_bot()).send(1, "hi")
     assert bot.calls == telegram.MAX_SEND_ATTEMPTS
 
 
@@ -65,4 +72,4 @@ async def test_gives_up_after_several_rate_limits():
 )
 async def test_errors_are_translated(error, expected):
     with pytest.raises(expected):
-        await TelegramSender(FakeBot(error)).send(1, "hi")
+        await TelegramSender(FakeBot(error).as_bot()).send(1, "hi")

@@ -21,20 +21,20 @@ router = APIRouter(prefix="/collect", tags=["Collect"])
 
 
 @router.post("/", response_model=CollectTaskResponse, status_code=status.HTTP_202_ACCEPTED)
-def trigger_collect(payload: CollectRequest | None = None):
+def trigger_collect(payload: CollectRequest | None = None) -> CollectTaskResponse:
     payload = payload or CollectRequest()
     try:
         task = collect_vacancies_task.delay(keywords=payload.keywords, sources=payload.sources)
-    except BrokerError:
+    except BrokerError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Очередь задач недоступна (Redis не отвечает)",
-        )
+        ) from exc
     return CollectTaskResponse(task_id=task.id, status="queued")
 
 
 @router.get("/{task_id}", response_model=CollectTaskStatus)
-def get_collect_status(task_id: str):
+def get_collect_status(task_id: str) -> CollectTaskStatus:
     result = AsyncResult(task_id, app=celery_app)
     response = CollectTaskStatus(task_id=task_id, status=result.status)
     if result.successful():

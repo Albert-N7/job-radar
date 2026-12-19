@@ -4,7 +4,7 @@ import logging
 from collections.abc import Sequence
 from html import escape
 
-from aiogram import F, Router
+from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.filters.callback_data import CallbackData
@@ -94,9 +94,7 @@ async def subscribe(message: Message, command: CommandObject, repo: Subscription
     keyword, min_salary = parse_subscribe_args(command.args)
     try:
         # Та же схема, что и в API: одинаковая проверка и нормализация слова
-        payload = SubscriptionCreate(
-            keyword=keyword, min_salary=min_salary, telegram_chat_id=message.chat.id
-        )
+        payload = SubscriptionCreate(keyword=keyword, min_salary=min_salary, telegram_chat_id=message.chat.id)
     except ValidationError:
         await message.answer("Слово для поиска должно быть длиной от 2 до 100 символов.")
         return
@@ -140,10 +138,14 @@ async def list_subscriptions(message: Message, repo: SubscriptionRepository) -> 
     await message.answer(text, reply_markup=keyboard)
 
 
-@router.callback_query(DeleteSubscription.filter(), F.message)
+@router.callback_query(DeleteSubscription.filter())
 async def delete_subscription(
-    callback: CallbackQuery, callback_data: DeleteSubscription, repo: SubscriptionRepository
+    callback: CallbackQuery, callback_data: DeleteSubscription, repo: SubscriptionRepository, bot: Bot
 ) -> None:
+    # Сообщения с кнопкой может не быть (например, у кнопок под инлайн-результатами)
+    if callback.message is None:
+        await callback.answer()
+        return
     chat_id = callback.message.chat.id
     subscription = await repo.get_by_id(callback_data.subscription_id)
     # Проверяем владельца: id в кнопке можно подделать и попытаться удалить чужую подписку (IDOR).
@@ -165,7 +167,7 @@ async def delete_subscription(
             if "message is not modified" not in str(exc):
                 raise
     else:
-        await callback.bot.send_message(chat_id, text, reply_markup=keyboard)
+        await bot.send_message(chat_id, text, reply_markup=keyboard)
 
 
 @router.message(F.text)

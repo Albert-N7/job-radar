@@ -10,9 +10,7 @@ class Vacancy(Base):
     __tablename__ = "vacancies"
     # id уникален только внутри своего сайта: у Хабра и Работы России могут совпасть номера.
     # Поэтому уникальна пара (источник, внешний id). Этот же индекс ускоряет фильтр по source.
-    __table_args__ = (
-        UniqueConstraint("source", "external_id", name="uq_vacancy_source_external_id"),
-    )
+    __table_args__ = (UniqueConstraint("source", "external_id", name="uq_vacancy_source_external_id"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     source: Mapped[str] = mapped_column(String(20))  # habr, trudvsem

@@ -7,6 +7,7 @@ from app.services.collector import CollectResult, FetchResult
 from app.tasks import collect as collect_module
 from app.tasks import locks
 from app.tasks.celery_app import celery_app, collect_interval_seconds
+from app.tasks.notify import send_notifications_task
 from tests.fakes import FakeLock, FakeRedis
 
 
@@ -21,7 +22,7 @@ def fake_lock(monkeypatch):
 def queued_notifications(monkeypatch):
     """Вместо постановки в очередь Redis запоминает, что рассылку запустили."""
     calls = []
-    monkeypatch.setattr(collect_module.send_notifications_task, "delay", lambda: calls.append(1))
+    monkeypatch.setattr(send_notifications_task, "delay", lambda: calls.append(1))
     return calls
 
 

@@ -1,4 +1,5 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
+from typing import Any
 
 import httpx
 import pytest
@@ -15,7 +16,7 @@ from app.services.sources.trudvsem import (
 )
 
 
-def tv_vacancy(vacancy_id: str = "abc-1", **overrides) -> dict:
+def tv_vacancy(vacancy_id: str = "abc-1", **overrides: Any) -> dict[str, Any]:
     data = {
         "id": vacancy_id,
         "job-name": "Программист Python",
@@ -33,7 +34,7 @@ def tv_vacancy(vacancy_id: str = "abc-1", **overrides) -> dict:
     return data
 
 
-def tv_response(vacancies: list[dict], total: int | None = None) -> dict:
+def tv_response(vacancies: list[dict[str, Any]], total: int | None = None) -> dict[str, Any]:
     results = {"vacancies": [{"vacancy": v} for v in vacancies]} if vacancies else {}
     return {
         "status": "200",
@@ -59,7 +60,9 @@ def test_zero_salary_means_not_specified():
 
 
 def test_missing_company_and_date():
-    vacancy = TrudvsemVacancy.model_validate(tv_vacancy(company=None, **{"creation-date": None})).to_data()
+    data = tv_vacancy(company=None)
+    data["creation-date"] = None  # имя с дефисом нельзя передать как именованный аргумент
+    vacancy = TrudvsemVacancy.model_validate(data).to_data()
     assert vacancy.company == "Не указана"
     assert vacancy.published_at is None
 
@@ -91,8 +94,8 @@ async def test_fetch_uses_page_number_as_offset_and_stops_by_total():
     assert (params["text"], params["limit"], params["offset"]) == ("python", "100", "0")
     assert route.calls[1].request.url.params["offset"] == "1"
     # modifiedFrom ≈ сейчас минус 7 дней
-    since = datetime.strptime(params["modifiedFrom"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-    assert abs((datetime.now(timezone.utc) - since) - timedelta(days=7)) < timedelta(minutes=1)
+    since = datetime.strptime(params["modifiedFrom"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+    assert abs((datetime.now(UTC) - since) - timedelta(days=7)) < timedelta(minutes=1)
 
 
 @respx.mock

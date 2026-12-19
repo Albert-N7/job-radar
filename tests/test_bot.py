@@ -26,7 +26,7 @@ class FakeTelegram(BaseSession):
         super().__init__()
         self.calls = []
 
-    async def make_request(self, bot, method, timeout=None):
+    async def make_request(self, bot, method, timeout=None):  # noqa: ASYNC109 — сигнатура задана aiogram
         self.calls.append(method)
         return True
 
@@ -37,7 +37,7 @@ class FakeTelegram(BaseSession):
         yield b""
 
     @property
-    def last_text(self) -> str:
+    def last_text(self) -> str | None:
         return next(c.text for c in reversed(self.calls) if isinstance(c, SendMessage | EditMessageText))
 
 
@@ -72,7 +72,11 @@ def send(dispatcher, telegram, session_maker, monkeypatch):
             update = {
                 "update_id": 1,
                 "callback_query": {
-                    "id": "1", "from": user, "chat_instance": "1", "message": message, "data": button,
+                    "id": "1",
+                    "from": user,
+                    "chat_instance": "1",
+                    "message": message,
+                    "data": button,
                 },
             }
         await dispatcher.feed_update(bot, Update.model_validate(update))

@@ -9,3 +9,5 @@
 *.py[oc]
 tests
 celerybeat-schedule*
+.github
+.pre-commit-config.yaml

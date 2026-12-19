@@ -14,6 +14,7 @@
 import asyncio
 import logging
 from dataclasses import asdict, dataclass, field
+from typing import Any, Protocol
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -30,6 +31,12 @@ from app.services.sources import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+class VacancyStore(Protocol):
+    """Что нужно сборщику от хранилища. Подходит VacancyRepository и заглушка в тестах."""
+
+    async def save_found(self, rows: list[dict[str, Any]], keyword: str) -> int: ...
 
 
 @dataclass
@@ -57,7 +64,7 @@ class CollectResult:
     def has_errors(self) -> bool:
         return any(r.error for r in self.items)
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         """JSON-совместимый отчет — его Celery сохраняет как результат задачи."""
         return {
             "fetched": self.total_fetched,
@@ -85,13 +92,11 @@ async def collect_vacancies(
     *,
     sources: list[VacancySource],
     keywords: list[str],
-    vacancy_repo: VacancyRepository,
+    vacancy_repo: VacancyStore,
     concurrency: int = settings.COLLECT_CONCURRENCY,
 ) -> CollectResult:
     semaphore = asyncio.Semaphore(concurrency)
-    fetched = await asyncio.gather(
-        *(_fetch(source, keyword, semaphore) for keyword in keywords for source in sources)
-    )
+    fetched = await asyncio.gather(*(_fetch(source, keyword, semaphore) for keyword in keywords for source in sources))
 
     collect_result = CollectResult()
     for result, vacancies in fetched:
@@ -101,7 +106,10 @@ async def collect_vacancies(
             )
         logger.info(
             "%s / '%s': получено %d, новых %d",
-            result.source, result.keyword, result.fetched, result.inserted,
+            result.source,
+            result.keyword,
+            result.fetched,
+            result.inserted,
         )
         collect_result.items.append(result)
     return collect_result
@@ -118,9 +126,7 @@ async def collect_for_subscriptions(
     """
     if keywords is None:
         keywords = await SubscriptionRepository(session).distinct_keywords()
-    return await collect_vacancies(
-        sources=sources, keywords=keywords, vacancy_repo=VacancyRepository(session)
-    )
+    return await collect_vacancies(sources=sources, keywords=keywords, vacancy_repo=VacancyRepository(session))
 
 
 async def run_collection(

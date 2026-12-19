@@ -15,7 +15,7 @@ MAX_SALARY = 100_000_000
 
 
 def parse_subscribe_args(args: str) -> tuple[str, int | None]:
-    """"python backend 200к" → ("python backend", 200000); "java 17" → ("java 17", None)."""
+    """ "python backend 200к" → ("python backend", 200000); "java 17" → ("java 17", None)."""
     args = " ".join(args.split())
     match = SALARY_RE.match(args)
     if not match:
