@@ -1,7 +1,7 @@
 # Учетные данные и настройки берутся из .env (в репозитории — только шаблон .env.example).
 #
 #   docker compose up -d db redis             — только инфраструктура (приложение запускаете локально)
-#   docker compose up -d --build              — весь стек: БД, Redis, миграции, API, worker, beat
+#   docker compose up -d --build              — весь стек: БД, Redis, миграции, API, worker, beat, бот
 
 x-app: &app
   build: .
@@ -79,6 +79,13 @@ services:
     container_name: job_radar_beat
     # Файл расписания — во временной папке: у непривилегированного пользователя нет прав писать в /app
     command: ["celery", "-A", "app.tasks.celery_app", "beat", "--loglevel=info", "--schedule=/tmp/celerybeat-schedule"]
+
+  # Telegram-бот. Нужен TELEGRAM_BOT_TOKEN в .env: без него контейнер будет перезапускаться.
+  # Всегда один экземпляр: два бота с одним токеном мешают друг другу получать сообщения.
+  bot:
+    <<: *app
+    container_name: job_radar_bot
+    command: ["python", "-m", "app.bot"]
 
 volumes:
   pgdata:

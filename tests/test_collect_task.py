@@ -1,44 +1,28 @@
 import pytest
-from redis.exceptions import LockError
+from pydantic import SecretStr
 from sqlalchemy.exc import OperationalError
 
+from app.config import settings
 from app.services.collector import CollectResult, FetchResult
 from app.tasks import collect as collect_module
+from app.tasks import locks
 from app.tasks.celery_app import celery_app, collect_interval_seconds
-
-
-class FakeLock:
-    def __init__(self, acquired: bool = True, release_error: bool = False):
-        self.acquired = acquired
-        self.release_error = release_error
-        self.released = False
-
-    def acquire(self, blocking: bool = True) -> bool:
-        assert blocking is False  # задача не должна ждать блокировку
-        return self.acquired
-
-    def release(self) -> None:
-        self.released = True
-        if self.release_error:
-            raise LockError("expired")
-
-
-class FakeRedis:
-    def __init__(self, lock: FakeLock):
-        self._lock = lock
-        self.lock_args: tuple = ()
-
-    def lock(self, name: str, timeout: int) -> FakeLock:
-        self.lock_args = (name, timeout)
-        return self._lock
+from tests.fakes import FakeLock, FakeRedis
 
 
 @pytest.fixture
 def fake_lock(monkeypatch):
     lock = FakeLock()
-    fake_redis = FakeRedis(lock)
-    monkeypatch.setattr(collect_module, "get_redis", lambda: fake_redis)
+    monkeypatch.setattr(locks, "get_redis", lambda: FakeRedis(lock))
     return lock
+
+
+@pytest.fixture
+def queued_notifications(monkeypatch):
+    """Вместо постановки в очередь Redis запоминает, что рассылку запустили."""
+    calls = []
+    monkeypatch.setattr(collect_module.send_notifications_task, "delay", lambda: calls.append(1))
+    return calls
 
 
 def stub_collection(monkeypatch, result=None, error: Exception | None = None):
@@ -90,6 +74,19 @@ def test_expired_lock_does_not_break_successful_collection(monkeypatch, fake_loc
     fake_lock.release_error = True
     stub_collection(monkeypatch)
     assert collect_module.collect_vacancies_task.run()["status"] == "ok"
+
+
+def test_notifications_are_queued_after_collection(monkeypatch, fake_lock, queued_notifications):
+    monkeypatch.setattr(settings, "TELEGRAM_BOT_TOKEN", SecretStr("1:token"))
+    stub_collection(monkeypatch)
+    collect_module.collect_vacancies_task.run()
+    assert len(queued_notifications) == 1
+
+
+def test_notifications_are_not_queued_without_token(monkeypatch, fake_lock, queued_notifications):
+    stub_collection(monkeypatch)
+    collect_module.collect_vacancies_task.run()
+    assert queued_notifications == []
 
 
 def test_task_retries_on_database_errors():

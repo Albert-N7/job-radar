@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import BigInteger, DateTime, Integer, String, UniqueConstraint, func
+from sqlalchemy import BigInteger, Boolean, DateTime, Integer, String, UniqueConstraint, func, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -20,4 +20,7 @@ class Subscription(Base):
     # Обязательное поле: без chat_id некуда слать уведомления.
     # К тому же NULL != NULL, и UniqueConstraint не поймал бы дубликаты с пустым chat_id.
     telegram_chat_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    # False — пользователь заблокировал бота: не собираем и не шлем, но подписку не удаляем.
+    # Когда он снова напишет боту /start, подписки включатся обратно.
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

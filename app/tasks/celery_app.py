@@ -14,7 +14,7 @@ celery_app = Celery(
     "job_radar",
     broker=settings.REDIS_URL,
     backend=settings.REDIS_URL,
-    include=["app.tasks.collect"],
+    include=["app.tasks.collect", "app.tasks.notify"],
 )
 
 collect_interval_seconds = settings.COLLECT_INTERVAL_MINUTES * 60
@@ -28,10 +28,10 @@ celery_app.conf.update(
     enable_utc=True,
     result_expires=3600,  # результаты задач хранятся в Redis час
     # Подтверждать задачу ПОСЛЕ выполнения: если воркер упадет, задача вернется в очередь.
-    # Безопасно, потому что сбор идемпотентен (ON CONFLICT DO NOTHING).
+    # Безопасно: сбор идемпотентен (ON CONFLICT DO NOTHING), а рассылка пропускает уже отправленное.
     task_acks_late=True,
     task_reject_on_worker_lost=True,
-    worker_prefetch_multiplier=1,  # не забирать задачи впрок — сбор долгий
+    worker_prefetch_multiplier=1,  # не забирать задачи впрок: сбор долгий
     broker_connection_retry_on_startup=True,
     beat_schedule={
         "collect-vacancies": {

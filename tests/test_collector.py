@@ -27,11 +27,13 @@ class FakeVacancyRepository:
 
     def __init__(self):
         self.rows: dict[tuple[str, str], dict] = {}
+        self.found_by: set[tuple[str, str, str]] = set()
 
-    async def bulk_insert_ignore_duplicates(self, rows: list[dict]) -> int:
+    async def save_found(self, rows: list[dict], keyword: str) -> int:
         inserted = 0
         for row in rows:
             key = (row["source"], row["external_id"])
+            self.found_by.add((keyword, *key))
             if key not in self.rows:
                 self.rows[key] = row
                 inserted += 1
@@ -78,6 +80,16 @@ async def test_repeated_collection_inserts_nothing_new():
 
     assert second.total_fetched == 2
     assert second.total_inserted == 0
+
+
+async def test_vacancy_is_linked_to_every_keyword_that_found_it():
+    source = FakeSource("habr", {"python": ["1"], "fastapi": ["1"]})
+    repo = FakeVacancyRepository()
+
+    result = await collect_vacancies(sources=[source], keywords=["python", "fastapi"], vacancy_repo=repo)
+
+    assert result.total_inserted == 1
+    assert repo.found_by == {("python", "habr", "1"), ("fastapi", "habr", "1")}
 
 
 async def test_no_keywords_means_no_requests():

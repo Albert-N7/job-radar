@@ -96,8 +96,8 @@ async def collect_vacancies(
     collect_result = CollectResult()
     for result, vacancies in fetched:
         if vacancies:
-            result.inserted = await vacancy_repo.bulk_insert_ignore_duplicates(
-                [vacancy.as_row() for vacancy in vacancies]
+            result.inserted = await vacancy_repo.save_found(
+                [vacancy.as_row() for vacancy in vacancies], keyword=result.keyword
             )
         logger.info(
             "%s / '%s': получено %d, новых %d",
