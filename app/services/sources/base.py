@@ -14,6 +14,9 @@ from typing import Any, ClassVar
 
 from app.services.sources.http import RetryingHttpClient
 
+# Предел колонки INTEGER в PostgreSQL: сумма больше этой уронила бы INSERT всей пачки вакансий
+MAX_SALARY = 2**31 - 1
+
 
 class SourceError(Exception):
     """Источник недоступен или вернул данные, которые не удалось разобрать."""
@@ -39,6 +42,12 @@ class VacancyData:
         row["title"] = self.title[:255]
         row["company"] = self.company[:255]
         row["url"] = self.url[:500]
+        # Явный мусор (0, отрицательная, больше колонки) — то же, что «зарплата не указана»
+        for field in ("salary_from", "salary_to"):
+            if row[field] is not None and not 0 < row[field] <= MAX_SALARY:
+                row[field] = None
+        if row["salary_from"] is None and row["salary_to"] is None:
+            row["salary_currency"] = None
         return row
 
 

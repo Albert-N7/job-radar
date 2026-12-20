@@ -3,8 +3,9 @@
 Пример: https://career.habr.com/vacancies/rss?q=python&type=all&page=1
 Особенности источника:
 - формат RSS 2.0 (XML), по 50 вакансий на страницу, ключ не нужен;
-- зарплаты в ленте нет — salary_* остаются пустыми;
-- заголовок вида: Требуется «Python-разработчик» (Москва).
+- заголовок вида: Требуется «Python-разработчик» (Москва, от 200 000 ₽);
+- зарплата (если указана) — в описании, у каждой суммы свой знак валюты:
+  «От 50 000 ₽ до 60 000 ₽.», «До 8 000 €.», «От 4 500 $.»
 """
 
 import logging
@@ -29,11 +30,30 @@ PAGE_SIZE = 50
 # Жадный .* захватывает до последней »: «Разработчик «1С»» → Разработчик «1С»
 TITLE_RE = re.compile(r"«(.*)»")
 COMPANY_RE = re.compile(r"Компания «(.+?)» ищет")
+# Сумма — цифры с пробелами внутри («50 000»; \s ловит и неразрывный пробел), ленивая,
+# чтобы остановиться перед знаком валюты. Без знака валюты («от 3 лет опыта») не совпадает.
+SALARY_RE = re.compile(r"\b(?P<bound>[Оо]т|[Дд]о)\s(?P<amount>\d[\d\s]*?)\s?(?P<sign>[₽$€₸])")
+CURRENCY_BY_SIGN = {"₽": "RUB", "$": "USD", "€": "EUR", "₸": "KZT"}
 
 
 def _text(item: Element, tag: str) -> str | None:
     value = item.findtext(tag)
     return value.strip() if value and value.strip() else None
+
+
+def parse_salary(description: str) -> tuple[int | None, int | None, str | None]:
+    """«От 50 000 ₽ до 60 000 ₽.» → (50000, 60000, "RUB"); нет зарплаты → (None, None, None)."""
+    salary_from: int | None = None
+    salary_to: int | None = None
+    currency: str | None = None
+    for match in SALARY_RE.finditer(description):
+        amount = int(re.sub(r"\s", "", match["amount"]))
+        if match["bound"].lower() == "от" and salary_from is None:
+            salary_from = amount
+        elif match["bound"].lower() == "до" and salary_to is None:
+            salary_to = amount
+        currency = currency or CURRENCY_BY_SIGN[match["sign"]]
+    return salary_from, salary_to, currency
 
 
 def parse_habr_rss(content: bytes) -> list[VacancyData]:
@@ -52,9 +72,10 @@ def parse_habr_rss(content: bytes) -> list[VacancyData]:
         title_match = TITLE_RE.search(raw_title)
         title = title_match.group(1) if title_match else raw_title
 
+        description = _text(item, "description") or ""
         company = _text(item, "author")
         if not company:
-            company_match = COMPANY_RE.search(_text(item, "description") or "")
+            company_match = COMPANY_RE.search(description)
             company = company_match.group(1) if company_match else "Не указана"
 
         pub_date = _text(item, "pubDate")
@@ -63,6 +84,8 @@ def parse_habr_rss(content: bytes) -> list[VacancyData]:
         except (TypeError, ValueError):
             published_at = None
 
+        salary_from, salary_to, salary_currency = parse_salary(description)
+
         vacancies.append(
             VacancyData(
                 source=HabrCareerSource.name,
@@ -70,6 +93,9 @@ def parse_habr_rss(content: bytes) -> list[VacancyData]:
                 title=title,
                 company=company,
                 url=link,
+                salary_from=salary_from,
+                salary_to=salary_to,
+                salary_currency=salary_currency,
                 published_at=published_at,
             )
         )

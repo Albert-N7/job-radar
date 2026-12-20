@@ -61,6 +61,26 @@ async def test_save_found_links_existing_vacancy_to_new_keyword(session, vacanci
     assert keywords.all() == ["fastapi", "python"]
 
 
+async def test_save_found_refreshes_salary_of_known_vacancies(session, vacancies):
+    async def stored_salaries() -> dict[str, tuple[Any, ...]]:
+        rows = await session.execute(
+            select(Vacancy.external_id, Vacancy.salary_from, Vacancy.salary_to, Vacancy.salary_currency)
+        )
+        return {external_id: tuple(salary) for external_id, *salary in rows.all()}
+
+    await vacancies.save_found(
+        [vacancy_row("1"), vacancy_row("2", salary_from=100_000, salary_currency="RUB")], "python"
+    )
+
+    # Зарплата появилась у первой и пропала у второй — новых вакансий при этом нет
+    rows = [vacancy_row("1", salary_from=4_500, salary_to=6_000, salary_currency="USD"), vacancy_row("2")]
+    assert await vacancies.save_found(rows, "python") == 0
+    assert await stored_salaries() == {"1": (4_500, 6_000, "USD"), "2": (None, None, None)}
+
+    # Ничего не изменилось — ни одна строка не переписывается
+    assert await vacancies._refresh_salaries(rows) == 0
+
+
 async def test_only_vacancies_found_by_subscription_keyword(subscriptions, vacancies, notifications):
     subscription = await subscriptions.create("python", CHAT, None)
     await vacancies.save_found([vacancy_row("py")], "python")

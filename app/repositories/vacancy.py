@@ -1,8 +1,21 @@
+import logging
 from collections.abc import Sequence
 from datetime import datetime
 from typing import Any, cast
 
-from sqlalchemy import CursorResult, delete, func, literal, select, tuple_
+from sqlalchemy import (
+    CursorResult,
+    Integer,
+    String,
+    column,
+    delete,
+    func,
+    literal,
+    select,
+    tuple_,
+    update,
+    values,
+)
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -10,6 +23,8 @@ from app.models.currency_rate import CurrencyRate
 from app.models.vacancy import Vacancy
 from app.models.vacancy_keyword import VacancyKeyword
 from app.repositories.currency import CURRENCY_RATE_JOIN, salary_in_rub
+
+logger = logging.getLogger(__name__)
 
 # asyncpg ограничивает число параметров в одном запросе (32767): 1000 строк × 9 колонок — с запасом
 INSERT_CHUNK_SIZE = 1000
@@ -25,6 +40,7 @@ class VacancyRepository:
         INSERT ... ON CONFLICT (source, external_id) DO NOTHING — идемпотентная операция:
         повторный сбор тех же вакансий ничего не дублирует и не падает с IntegrityError.
         RETURNING id возвращает только реально вставленные строки — так считаем новые.
+        У уже известных вакансий обновляется зарплата, если она изменилась (см. _refresh_salaries).
 
         Связь "вакансия найдена по слову" сохраняется и для уже существующих вакансий:
         вакансия могла раньше найтись по "python", а теперь — по "fastapi".
@@ -34,7 +50,7 @@ class VacancyRepository:
         # PostgreSQL не позволит одному INSERT затронуть строку дважды — убираем их заранее.
         unique_rows = list({(row["source"], row["external_id"]): row for row in rows}.values())
 
-        inserted = 0
+        inserted = refreshed = 0
         for start in range(0, len(unique_rows), INSERT_CHUNK_SIZE):
             chunk = unique_rows[start : start + INSERT_CHUNK_SIZE]
             stmt = (
@@ -45,6 +61,7 @@ class VacancyRepository:
             )
             result = await self.session.execute(stmt)
             inserted += len(result.scalars().all())
+            refreshed += await self._refresh_salaries(chunk)
 
             # INSERT ... SELECT: id вакансий берет сама БД, без лишней пересылки в Python
             found_ids = select(literal(keyword), Vacancy.id).where(
@@ -54,7 +71,47 @@ class VacancyRepository:
                 insert(VacancyKeyword).from_select(["keyword", "vacancy_id"], found_ids).on_conflict_do_nothing()
             )
         await self.session.commit()
+        if refreshed:
+            logger.info("Обновлена зарплата у %d вакансий", refreshed)
         return inserted
+
+    async def _refresh_salaries(self, rows: list[dict[str, Any]]) -> int:
+        """Переносит зарплату из свежих данных в уже сохраненные вакансии. Возвращает число обновленных.
+
+        ON CONFLICT DO NOTHING не трогает существующие строки, а зарплата меняется: работодатель
+        ее правит, или парсер источника научился ее читать (так было с Хабром).
+        Один запрос на пачку: UPDATE vacancies ... FROM (VALUES (...), (...)) AS incoming.
+        IS DISTINCT FROM — сравнение, в котором NULL равен NULL: строки без изменений не переписываются.
+        """
+        incoming = values(
+            column("source", String),
+            column("external_id", String),
+            column("salary_from", Integer),
+            column("salary_to", Integer),
+            column("salary_currency", String),
+            name="incoming",
+        ).data([(r["source"], r["external_id"], r["salary_from"], r["salary_to"], r["salary_currency"]) for r in rows])
+        # None SQLAlchemy пишет в VALUES голым NULL без типа. Если зарплаты нет ни у одной вакансии
+        # пачки, PostgreSQL сочтет колонку текстовой и упадет на «integer = text» — отсюда явный CAST
+        salary_from = incoming.c.salary_from.cast(Integer)
+        salary_to = incoming.c.salary_to.cast(Integer)
+        stored = tuple_(Vacancy.salary_from, Vacancy.salary_to, Vacancy.salary_currency)
+        fresh = tuple_(salary_from, salary_to, incoming.c.salary_currency)
+        stmt = (
+            update(Vacancy)
+            .where(
+                Vacancy.source == incoming.c.source,
+                Vacancy.external_id == incoming.c.external_id,
+                stored.is_distinct_from(fresh),
+            )
+            .values(
+                salary_from=salary_from,
+                salary_to=salary_to,
+                salary_currency=incoming.c.salary_currency,
+            )
+        )
+        result = cast(CursorResult[Any], await self.session.execute(stmt))
+        return result.rowcount
 
     async def delete_older_than(self, cutoff: datetime) -> int:
         """Удаляет вакансии, опубликованные (или, если дата неизвестна, собранные) раньше cutoff.
