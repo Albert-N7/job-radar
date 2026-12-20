@@ -1,0 +1,25 @@
+# Dependabot раз в месяц открывает pull request'ы с обновлениями. CI проверяет каждый из них,
+# поэтому обновление можно принять, только если тесты прошли.
+version: 2
+updates:
+  # Actions в ci.yml закреплены хешами: Dependabot обновляет и хеш, и комментарий с версией
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # Python-зависимости из pyproject.toml и uv.lock
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 5
+    groups:
+      # Мелкие обновления — одним pull request'ом; мажорные версии приходят по одной:
+      # в них бывают несовместимые изменения, их стоит смотреть отдельно
+      minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
