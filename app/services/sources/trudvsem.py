@@ -14,6 +14,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from app.config import settings
 from app.services.sources.base import SourceError, VacancyData, VacancySource
 from app.services.sources.http import HttpRequestError
 
@@ -99,7 +100,9 @@ class TrudvsemSource(VacancySource):
 
         for page in range(self.max_pages):
             try:
-                response = await self.http.get(TRUDVSEM_URL, params={**params, "offset": page})
+                response = await self.http.get(
+                    TRUDVSEM_URL, params={**params, "offset": page}, request_timeout=settings.TRUDVSEM_TIMEOUT_SECONDS
+                )
                 data = TrudvsemResponse.model_validate(response.json())
             except HttpRequestError as exc:
                 raise SourceError(f"Работа России: {exc}") from exc

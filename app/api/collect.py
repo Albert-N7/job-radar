@@ -10,14 +10,16 @@
 """
 
 from celery.result import AsyncResult
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from kombu.exceptions import OperationalError as BrokerError
 
+from app.api.security import require_api_key
 from app.schemas.collect import CollectRequest, CollectTaskResponse, CollectTaskStatus
 from app.tasks.celery_app import celery_app
 from app.tasks.collect import collect_vacancies_task
 
-router = APIRouter(prefix="/collect", tags=["Collect"])
+# Без ключа любой мог бы заставлять сервис раз за разом нагружать сайты-источники
+router = APIRouter(prefix="/collect", tags=["Collect"], dependencies=[Depends(require_api_key)])
 
 
 @router.post("/", response_model=CollectTaskResponse, status_code=status.HTTP_202_ACCEPTED)

@@ -5,6 +5,7 @@ from httpx import ASGITransport, AsyncClient
 from kombu.exceptions import OperationalError as BrokerError
 
 from app.api import collect as collect_api
+from app.config import settings
 from app.main import app
 from app.tasks.collect import collect_vacancies_task
 
@@ -12,7 +13,8 @@ from app.tasks.collect import collect_vacancies_task
 @pytest.fixture
 async def client():
     # Запросы идут прямо в ASGI-приложение, без сети и запуска сервера
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+    headers = {"X-API-Key": settings.API_KEY.get_secret_value()}
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test", headers=headers) as client:
         yield client
 
 

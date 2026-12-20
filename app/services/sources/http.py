@@ -60,10 +60,17 @@ class RetryingHttpClient:
     async def close(self) -> None:
         await self._client.aclose()
 
-    async def get(self, url: str, params: dict[str, Any] | None = None) -> httpx.Response:
+    async def get(
+        self, url: str, params: dict[str, Any] | None = None, *, request_timeout: float | None = None
+    ) -> httpx.Response:
+        """request_timeout — таймаут ОДНОЙ попытки для медленного сайта (повторы идут поверх него).
+
+        По умолчанию — общий таймаут клиента.
+        """
+        timeout = httpx.Timeout(request_timeout) if request_timeout is not None else httpx.USE_CLIENT_DEFAULT
         for attempt in range(self.max_retries + 1):
             try:
-                response = await self._client.get(url, params=params)
+                response = await self._client.get(url, params=params, timeout=timeout)
             except httpx.TransportError as exc:  # таймаут, обрыв соединения, DNS...
                 if attempt == self.max_retries:
                     raise HttpRequestError(f"{url} недоступен: {exc!r}") from exc

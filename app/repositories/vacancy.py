@@ -1,12 +1,15 @@
 from collections.abc import Sequence
-from typing import Any
+from datetime import datetime
+from typing import Any, cast
 
-from sqlalchemy import func, literal, or_, select, tuple_
+from sqlalchemy import CursorResult, delete, func, literal, select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.currency_rate import CurrencyRate
 from app.models.vacancy import Vacancy
 from app.models.vacancy_keyword import VacancyKeyword
+from app.repositories.currency import CURRENCY_RATE_JOIN, salary_in_rub
 
 # asyncpg ограничивает число параметров в одном запросе (32767): 1000 строк × 9 колонок — с запасом
 INSERT_CHUNK_SIZE = 1000
@@ -53,6 +56,20 @@ class VacancyRepository:
         await self.session.commit()
         return inserted
 
+    async def delete_older_than(self, cutoff: datetime) -> int:
+        """Удаляет вакансии, опубликованные (или, если дата неизвестна, собранные) раньше cutoff.
+
+        Связи со словами и журнал отправок удаляются вместе с ними: у внешних ключей ON DELETE CASCADE.
+        """
+        result = cast(
+            CursorResult[Any],
+            await self.session.execute(
+                delete(Vacancy).where(func.coalesce(Vacancy.published_at, Vacancy.created_at) < cutoff)
+            ),
+        )
+        await self.session.commit()
+        return result.rowcount
+
     async def paginate(
         self,
         *,
@@ -69,8 +86,9 @@ class VacancyRepository:
         if source:
             query = query.where(Vacancy.source == source)
         if min_salary is not None:
-            # Подходит, если верхняя (или единственная нижняя) граница вилки не ниже порога
-            query = query.where(or_(Vacancy.salary_to >= min_salary, Vacancy.salary_from >= min_salary))
+            # Верхняя граница вилки в рублях не ниже порога. Здесь это явный фильтр,
+            # поэтому вакансии без зарплаты и в валюте без курса не показываем
+            query = query.outerjoin(CurrencyRate, CURRENCY_RATE_JOIN).where(salary_in_rub() >= min_salary)
 
         total = await self.session.scalar(select(func.count()).select_from(query.subquery()))
         result = await self.session.scalars(

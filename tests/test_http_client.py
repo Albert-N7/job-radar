@@ -64,3 +64,13 @@ async def test_client_errors_are_not_retried(status):
         with pytest.raises(HttpRequestError, match=str(status)):
             await client.get(URL)
     assert route.call_count == 1
+
+
+@respx.mock
+async def test_per_request_timeout_overrides_client_default():
+    route = respx.get(URL).mock(return_value=httpx.Response(200))
+    async with RetryingHttpClient(timeout=15) as client:
+        await client.get(URL)
+        await client.get(URL, request_timeout=90)
+    timeouts = [call.request.extensions["timeout"]["read"] for call in route.calls]
+    assert timeouts == [15, 90]

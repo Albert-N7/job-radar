@@ -69,6 +69,16 @@ tests/                # Юнит-тесты и тесты на PostgreSQL (pytes
 
 ## Ключевые решения
 
+- **Зарплата в любой валюте.** Курсы ЦБ РФ (`currency_rates`) обновляет задача Celery: сразу после старта воркера
+  и затем каждые 6 часов. Одно SQL-выражение `salary_in_rub()` пересчитывает зарплату в рубли и для рассылки,
+  и для фильтра `/vacancies`. Деньги хранятся в `Numeric`, а не `float`.
+- **Срок хранения вакансий.** Сборщик не сохраняет вакансии старше `VACANCY_RETENTION_DAYS`, а раз в сутки задача удаляет
+  устаревшие; связи и журнал отправок удаляются каскадом. «Работа России» отдаёт и вакансии, созданные годы назад:
+  их просто недавно редактировали.
+- **Ключ для REST API.** `/subscriptions` и `/collect` требуют заголовок `X-API-Key`; ключ сравнивается
+  за постоянное время (`secrets.compare_digest`). Без `API_KEY` в настройках эти эндпоинты выключены:
+  открытый по умолчанию API опаснее неработающего. Пользователи управляют подписками через бота.
+
 - **Защита от дубликатов на уровне БД.** Уникальность подписки обеспечивает
   `UniqueConstraint(keyword, telegram_chat_id)`, а API ловит `IntegrityError` и отвечает `409 Conflict`.
   Проверка через `SELECT` перед `INSERT` не спасает от гонки при параллельных запросах — ограничение в БД спасает.
@@ -138,7 +148,8 @@ cp .env.example .env        # и при желании поменять паро
 | `/list` | Мои подписки с кнопками удаления |
 | `/help` | Справка |
 
-Вакансии без указанной зарплаты и с зарплатой в другой валюте приходят всегда.
+Зарплата в другой валюте пересчитывается в рубли по курсу ЦБ. Вакансии без указанной зарплаты
+или в валюте, для которой курса нет, приходят всегда.
 Без токена API и сбор работают, уведомления выключены, а контейнер `bot` перезапускается с подсказкой в логе.
 
 ### Вариант 1: всё в Docker
@@ -182,8 +193,15 @@ uv run python -m app.cli collect -s habr --days 7    # один источник
 Или через API — задача уйдёт в очередь Celery:
 
 ```bash
-curl -X POST http://127.0.0.1:8000/collect/ -H "Content-Type: application/json" -d '{"keywords": ["python"]}'
-curl http://127.0.0.1:8000/collect/<task_id>
+curl -X POST http://127.0.0.1:8000/collect/ -H "X-API-Key: <ключ>" -H "Content-Type: application/json" -d '{"keywords": ["python"]}'
+curl -H "X-API-Key: <ключ>" http://127.0.0.1:8000/collect/<task_id>
+```
+
+Служебные команды (в Docker их выполняют задачи по расписанию):
+
+```bash
+uv run python -m app.cli rates      # обновить курсы валют ЦБ
+uv run python -m app.cli cleanup    # удалить вакансии старше VACANCY_RETENTION_DAYS
 ```
 
 ### Тесты
@@ -215,6 +233,9 @@ uv run python -m mypy               # проверка типов
 
 ## API
 
+`/subscriptions` и `/collect` требуют заголовок `X-API-Key` со значением `API_KEY` из `.env`
+(в Swagger UI — кнопка **Authorize**). `/health` и `/vacancies` открыты.
+
 | Метод | Путь | Описание |
 |---|---|---|
 | `GET` | `/health` | Состояние сервиса и подключения к БД |
@@ -223,7 +244,7 @@ uv run python -m mypy               # проверка типов
 | `GET` | `/subscriptions/{id}` | Получить подписку |
 | `PATCH` | `/subscriptions/{id}` | Частично обновить (например, `min_salary`) |
 | `DELETE` | `/subscriptions/{id}` | Удалить подписку |
-| `GET` | `/vacancies/` | Собранные вакансии: поиск по названию (`search`), фильтр по источнику (`source`), `min_salary`, пагинация |
+| `GET` | `/vacancies/` | Собранные вакансии: поиск по названию (`search`), источник (`source`), `min_salary` в рублях с учётом валюты, пагинация |
 | `POST` | `/collect/` | Запустить сбор в фоне (`202 Accepted` + `task_id`); тело необязательно: `keywords`, `sources` |
 | `GET` | `/collect/{task_id}` | Статус задачи сбора и отчёт: сколько получено и сколько новых |
 
@@ -231,6 +252,7 @@ uv run python -m mypy               # проверка типов
 
 ```bash
 curl -X POST http://127.0.0.1:8000/subscriptions/ \
+  -H "X-API-Key: <ключ>" \
   -H "Content-Type: application/json" \
   -d '{"keyword": "Python", "min_salary": 200000, "telegram_chat_id": 123456789}'
 ```
@@ -262,7 +284,10 @@ curl -X POST http://127.0.0.1:8000/subscriptions/ \
 | `HTTP_USER_AGENT` | Как сервис представляется сайтам | `JobRadar/0.1` |
 | `REDIS_URL` | Адрес Redis (брокер Celery) | `redis://localhost:6379/0` |
 | `COLLECT_INTERVAL_MINUTES` | Как часто запускать сбор по расписанию | `15` |
-| `COLLECT_LOCK_TIMEOUT_SECONDS` | Время жизни блокировки сбора | `600` |
+| `COLLECT_LOCK_TIMEOUT_SECONDS` | Время жизни блокировки сбора | `1800` |
+| `TRUDVSEM_TIMEOUT_SECONDS` | Таймаут запроса к «Работе России»: её API бывает очень медленным | `90` |
+| `VACANCY_RETENTION_DAYS` | Сколько дней хранить вакансии | `30` |
+| `API_KEY` | Ключ для `/subscriptions` и `/collect`; пусто — они выключены | — |
 | `TELEGRAM_BOT_TOKEN` | Токен бота от @BotFather; пусто — бот и уведомления выключены | — |
 | `NOTIFY_BATCH_SIZE` | Сколько вакансий присылать за раз по подписке (до 15) | `10` |
 | `NOTIFY_FRESH_DAYS` | Новому подписчику присылать вакансии не старше N дней | `3` |
@@ -292,8 +317,11 @@ curl -X POST http://127.0.0.1:8000/subscriptions/ \
 - [x] Telegram-бот на aiogram 3 и рассылка новых вакансий
 - [x] Тесты подбора вакансий и команд бота на настоящем PostgreSQL
 - [x] Интеграционные тесты REST API (httpx.AsyncClient)
-- [ ] Учёт валюты при сравнении зарплаты с `min_salary`
+- [x] Учёт валюты при сравнении зарплаты с `min_salary` (курсы ЦБ РФ)
 - [x] Линтеры и типизация: ruff, mypy (strict), pre-commit
 - [x] CI в GitHub Actions
-- [ ] Авторизация в REST API
-- [ ] Очистка старых вакансий
+- [x] Ключ для REST API (`X-API-Key`)
+- [x] Срок хранения и очистка старых вакансий
+- [x] Dependabot: ежемесячные обновления зависимостей и actions
+- [ ] Структурированные логи и метрики (Prometheus)
+- [ ] Деплой на VPS

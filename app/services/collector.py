@@ -14,6 +14,7 @@
 import asyncio
 import logging
 from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -45,6 +46,7 @@ class FetchResult:
     keyword: str
     fetched: int = 0
     inserted: int = 0
+    outdated: int = 0  # старше срока хранения — не сохранены
     error: str | None = None
 
 
@@ -88,28 +90,44 @@ async def _fetch(
     return result, vacancies
 
 
+def is_outdated(vacancy: VacancyData, cutoff: datetime) -> bool:
+    if vacancy.published_at is None:
+        return False  # дата неизвестна — будем считать по дате сбора
+    published = vacancy.published_at
+    if published.tzinfo is None:  # RSS с часовым поясом "-0000" дает дату без пояса
+        published = published.replace(tzinfo=UTC)
+    return published < cutoff
+
+
 async def collect_vacancies(
     *,
     sources: list[VacancySource],
     keywords: list[str],
     vacancy_repo: VacancyStore,
     concurrency: int = settings.COLLECT_CONCURRENCY,
+    retention_days: int = settings.VACANCY_RETENTION_DAYS,
 ) -> CollectResult:
     semaphore = asyncio.Semaphore(concurrency)
+    cutoff = datetime.now(UTC) - timedelta(days=retention_days)
     fetched = await asyncio.gather(*(_fetch(source, keyword, semaphore) for keyword in keywords for source in sources))
 
     collect_result = CollectResult()
     for result, vacancies in fetched:
-        if vacancies:
+        # «Работа России» отдает и вакансии, созданные годы назад: их просто недавно редактировали.
+        # Рассылке они не нужны (см. окно свежести), а очистка всё равно удалила бы их
+        actual = [vacancy for vacancy in vacancies if not is_outdated(vacancy, cutoff)]
+        result.outdated = len(vacancies) - len(actual)
+        if actual:
             result.inserted = await vacancy_repo.save_found(
-                [vacancy.as_row() for vacancy in vacancies], keyword=result.keyword
+                [vacancy.as_row() for vacancy in actual], keyword=result.keyword
             )
         logger.info(
-            "%s / '%s': получено %d, новых %d",
+            "%s / '%s': получено %d, новых %d, устаревших %d",
             result.source,
             result.keyword,
             result.fetched,
             result.inserted,
+            result.outdated,
         )
         collect_result.items.append(result)
     return collect_result

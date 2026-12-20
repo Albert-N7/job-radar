@@ -1,4 +1,6 @@
-from pydantic import Field, SecretStr
+from typing import Self
+
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -15,8 +17,10 @@ class Settings(BaseSettings):
     # --- HTTP-запросы к источникам вакансий ---
     # Вежливо представляемся сайтам; можно дописать контакт: "JobRadar/0.1 (you@example.com)"
     HTTP_USER_AGENT: str = "JobRadar/0.1"
-    # С запасом: API «Работы России» временами отвечает по 15 секунд
-    HTTP_TIMEOUT_SECONDS: float = 30.0
+    HTTP_TIMEOUT_SECONDS: float = 15.0
+    # API «Работы России» бывает очень медленным (в декабре 2026 — 35–45 секунд на любой запрос).
+    # Отдельный таймаут, чтобы ради него не ждать так же долго зависшие ответы других сайтов
+    TRUDVSEM_TIMEOUT_SECONDS: float = 90.0
     HTTP_MAX_RETRIES: int = 3
 
     # --- Источники вакансий ---
@@ -35,7 +39,7 @@ class Settings(BaseSettings):
     COLLECT_INTERVAL_MINUTES: int = 15
     # Время жизни блокировки сбора: должно быть больше самого долгого сбора.
     # Если воркер упадет посреди сбора, блокировка снимется сама через это время.
-    COLLECT_LOCK_TIMEOUT_SECONDS: int = 600
+    COLLECT_LOCK_TIMEOUT_SECONDS: int = 1800
 
     # --- Telegram ---
     # Токен от @BotFather. SecretStr не дает ему случайно попасть в логи и repr().
@@ -50,6 +54,22 @@ class Settings(BaseSettings):
     NOTIFY_FRESH_DAYS: int = 3
     # Каждое новое слово — это лишние запросы к сайтам, поэтому число подписок ограничено
     MAX_SUBSCRIPTIONS_PER_CHAT: int = 10
+
+    # --- Хранение ---
+    # Вакансии старше N дней не сохраняются и раз в сутки удаляются: рассылке они уже не нужны
+    VACANCY_RETENTION_DAYS: int = Field(30, ge=1)
+
+    # --- REST API ---
+    # Ключ для /subscriptions и /collect (заголовок X-API-Key). Пусто — эти эндпоинты выключены.
+    # Сгенерировать: python -c "import secrets; print(secrets.token_urlsafe(32))"
+    API_KEY: SecretStr = SecretStr("")
+
+    @model_validator(mode="after")
+    def check_retention(self) -> Self:
+        # Иначе вакансия удалялась бы раньше, чем успела попасть в рассылку новому подписчику
+        if self.VACANCY_RETENTION_DAYS <= self.NOTIFY_FRESH_DAYS:
+            raise ValueError("VACANCY_RETENTION_DAYS должен быть больше NOTIFY_FRESH_DAYS")
+        return self
 
     @property
     def DATABASE_URL(self) -> str:

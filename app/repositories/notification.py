@@ -5,10 +5,12 @@ from sqlalchemy import exists, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.currency_rate import CurrencyRate
 from app.models.notification import SentNotification
 from app.models.subscription import Subscription
 from app.models.vacancy import Vacancy
 from app.models.vacancy_keyword import VacancyKeyword
+from app.repositories.currency import CURRENCY_RATE_JOIN, salary_in_rub
 
 
 class NotificationRepository:
@@ -24,8 +26,9 @@ class NotificationRepository:
         1. источник нашел ее по ключевому слову подписки;
         2. она свежая: опубликована не раньше чем за fresh_days дней до создания подписки.
            Иначе новый подписчик получил бы сразу весь архив;
-        3. зарплата не ниже min_salary. Вакансии, где зарплата неизвестна или указана не в рублях,
-           не отбрасываем: на Хабре ее нет никогда, а сравнивать доллары с рублями некорректно;
+        3. зарплата не ниже min_salary: в другой валюте она пересчитывается в рубли по курсу ЦБ.
+           Вакансии без зарплаты или в валюте без известного курса не отбрасываем: на Хабре зарплаты
+           нет никогда, и такой фильтр оставил бы пользователя почти без вакансий;
         4. ее еще не присылали В ЭТОТ ЧАТ — в том числе по другой подписке: вакансия, найденная
            и по "python", и по "fastapi", придет один раз.
         """
@@ -51,15 +54,9 @@ class NotificationRepository:
             )
         )
         if subscription.min_salary is not None:
-            # GREATEST в PostgreSQL пропускает NULL: для вилки берет верхнюю границу,
-            # для "от X" — сам X, а если нет обеих границ — NULL
-            top_salary = func.greatest(Vacancy.salary_from, Vacancy.salary_to)
-            query = query.where(
-                or_(
-                    top_salary.is_(None),
-                    Vacancy.salary_currency.is_distinct_from("RUB"),
-                    top_salary >= subscription.min_salary,
-                )
+            salary = salary_in_rub()
+            query = query.outerjoin(CurrencyRate, CURRENCY_RATE_JOIN).where(
+                or_(salary.is_(None), salary >= subscription.min_salary)
             )
 
         total = await self.session.scalar(select(func.count()).select_from(query.subquery()))

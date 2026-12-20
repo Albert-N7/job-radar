@@ -1,12 +1,14 @@
 """SQL-подбор вакансий для подписки. Работает на настоящем PostgreSQL (см. conftest.py)."""
 
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 import pytest
 from sqlalchemy import func, select
 
-from app.models import SentNotification, Vacancy, VacancyKeyword
+from app.models import CurrencyRate, SentNotification, Vacancy, VacancyKeyword
+from app.repositories.currency import CurrencyRateRepository
 from app.repositories.notification import NotificationRepository
 from app.repositories.subscription import SubscriptionRepository
 from app.repositories.vacancy import VacancyRepository
@@ -73,12 +75,15 @@ async def test_only_vacancies_found_by_subscription_keyword(subscriptions, vacan
         ({"salary_from": 100_000, "salary_to": 250_000, "salary_currency": "RUB"}, True),
         ({"salary_from": 100_000, "salary_to": 150_000, "salary_currency": "RUB"}, False),
         ({"salary_to": 199_999, "salary_currency": "RUB"}, False),
-        ({"salary_from": 3_000, "salary_currency": "USD"}, True),  # валюту с рублями не сравниваем
+        ({"salary_from": 3_000, "salary_currency": "USD"}, True),  # 3000 × 80 = 240 тыс. ₽
+        ({"salary_from": 2_000, "salary_currency": "USD"}, False),  # 160 тыс. ₽
+        ({"salary_from": 10, "salary_currency": "XXX"}, True),  # курс неизвестен — не отбрасываем
         ({"salary_from": 3_000}, True),  # валюта неизвестна
         ({}, True),  # зарплата не указана
     ],
 )
-async def test_min_salary(subscriptions, vacancies, notifications, salary, suitable):
+async def test_min_salary(session, subscriptions, vacancies, notifications, salary, suitable):
+    await CurrencyRateRepository(session).save({"USD": Decimal("80"), "EUR": Decimal("90")})
     subscription = await subscriptions.create("python", CHAT, 200_000)
     await vacancies.save_found([vacancy_row("1", **salary)], "python")
     assert bool(await pending_ids(notifications, subscription)) is suitable
@@ -136,3 +141,33 @@ async def test_inactive_subscriptions_are_excluded(subscriptions):
 
     assert await subscriptions.set_active_for_chat(CHAT, True) == 1
     assert await subscriptions.distinct_keywords() == ["go", "python"]
+
+
+async def test_currency_rates_are_upserted(session):
+    repo = CurrencyRateRepository(session)
+    await repo.save({"USD": Decimal("80"), "EUR": Decimal("90")})
+    await repo.save({"USD": Decimal("81.5")})
+    rates = dict((await session.execute(select(CurrencyRate.code, CurrencyRate.rub_per_unit))).all())
+    assert rates == {"USD": Decimal("81.5"), "EUR": Decimal("90")}
+
+
+async def test_delete_older_than_cascades(session, subscriptions, vacancies, notifications):
+    now = datetime.now(UTC)
+    subscription = await subscriptions.create("python", CHAT, None)
+    await vacancies.save_found(
+        [
+            vacancy_row("old", published_at=now - timedelta(days=40)),
+            vacancy_row("new", published_at=now - timedelta(days=1)),
+            vacancy_row("no_date", published_at=None),  # считается по дате сбора — сейчас
+        ],
+        "python",
+    )
+    old_id = await session.scalar(select(Vacancy.id).where(Vacancy.external_id == "old"))
+    assert old_id is not None
+    await notifications.mark_sent(subscription.id, [old_id])
+
+    assert await vacancies.delete_older_than(now - timedelta(days=30)) == 1
+    remaining = await session.scalars(select(Vacancy.external_id).order_by(Vacancy.external_id))
+    assert remaining.all() == ["new", "no_date"]
+    assert await session.scalar(select(func.count()).select_from(SentNotification)) == 0
+    assert await session.scalar(select(func.count()).select_from(VacancyKeyword)) == 2

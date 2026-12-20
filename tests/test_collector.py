@@ -1,4 +1,5 @@
 from collections.abc import AsyncIterator, Set
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.services.collector import collect_vacancies
@@ -8,17 +9,31 @@ from app.services.sources.base import SourceError, VacancyData, VacancySource
 class FakeSource(VacancySource):
     """Источник-заглушка: отдает заранее заданные вакансии или падает."""
 
-    def __init__(self, name: str, data: dict[str, list[str]], fail_on: Set[str] = frozenset()):
+    def __init__(
+        self,
+        name: str,
+        data: dict[str, list[str]],
+        fail_on: Set[str] = frozenset(),
+        published: dict[str, datetime] | None = None,
+    ):
         super().__init__(http=None, max_pages=1)  # type: ignore[arg-type]
         self.name = name  # type: ignore[misc]
         self.data = data
         self.fail_on = fail_on
+        self.published = published or {}
 
     async def fetch(self, keyword: str) -> AsyncIterator[VacancyData]:
         if keyword in self.fail_on:
             raise SourceError(f"{self.name} недоступен")
         for external_id in self.data.get(keyword, []):
-            yield VacancyData(source=self.name, external_id=external_id, title="T", company="C", url="https://x")
+            yield VacancyData(
+                source=self.name,
+                external_id=external_id,
+                title="T",
+                company="C",
+                url="https://x",
+                published_at=self.published.get(external_id),
+            )
 
 
 class FakeVacancyRepository:
@@ -89,6 +104,26 @@ async def test_vacancy_is_linked_to_every_keyword_that_found_it():
 
     assert result.total_inserted == 1
     assert repo.found_by == {("python", "habr", "1"), ("fastapi", "habr", "1")}
+
+
+async def test_outdated_vacancies_are_not_saved():
+    now = datetime.now(UTC)
+    source = FakeSource(
+        "trudvsem",
+        {"python": ["fresh", "old", "naive_old", "no_date"]},
+        published={
+            "fresh": now - timedelta(days=29),
+            "old": now - timedelta(days=31),
+            "naive_old": (now - timedelta(days=31)).replace(tzinfo=None),  # дата без часового пояса
+        },
+    )
+    repo = FakeVacancyRepository()
+
+    result = await collect_vacancies(sources=[source], keywords=["python"], vacancy_repo=repo, retention_days=30)
+
+    [item] = result.items
+    assert (item.fetched, item.inserted, item.outdated) == (4, 2, 2)
+    assert set(repo.rows) == {("trudvsem", "fresh"), ("trudvsem", "no_date")}
 
 
 async def test_no_keywords_means_no_requests():

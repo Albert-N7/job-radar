@@ -28,6 +28,7 @@ if not Path(".env").exists():  # например, в CI
         os.environ.setdefault(key, value)
 os.environ["DB_NAME"] = TEST_DB_NAME
 os.environ["TELEGRAM_BOT_TOKEN"] = ""  # тесты никогда не пишут в настоящий Telegram
+os.environ["API_KEY"] = TEST_API_KEY = "test-api-key"
 
 import asyncpg  # noqa: E402
 from sqlalchemy import text  # noqa: E402

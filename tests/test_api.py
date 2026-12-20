@@ -6,14 +6,18 @@
 
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from pydantic import SecretStr
 from sqlalchemy.exc import OperationalError
 
+from app.config import settings
 from app.database import get_db
 from app.main import app
+from app.repositories.currency import CurrencyRateRepository
 from app.repositories.vacancy import VacancyRepository
 
 
@@ -24,7 +28,8 @@ async def api(session_maker) -> AsyncIterator[AsyncClient]:
             yield session
 
     app.dependency_overrides[get_db] = test_db
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+    headers = {"X-API-Key": settings.API_KEY.get_secret_value()}
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test", headers=headers) as client:
         yield client
     app.dependency_overrides.clear()
 
@@ -53,6 +58,39 @@ async def test_health_reports_unavailable_database(api):
     response = await api.get("/health")
     assert response.status_code == 503
     assert response.json()["database"] == "unavailable"
+
+
+# --- Ключ API ---
+
+
+@pytest.mark.parametrize("headers", [{}, {"X-API-Key": "wrong"}, {"X-API-Key": ""}])
+@pytest.mark.parametrize(("method", "url"), [("GET", "/subscriptions/"), ("POST", "/collect/")])
+async def test_protected_endpoints_need_api_key(api, headers, method, url):
+    api.headers.pop("X-API-Key")
+    response = await api.request(method, url, headers=headers)
+    assert response.status_code == 401
+    assert response.headers["WWW-Authenticate"] == "ApiKey"
+
+
+async def test_protected_endpoints_are_off_without_configured_key(api, monkeypatch):
+    monkeypatch.setattr(settings, "API_KEY", SecretStr(""))
+    assert (await api.get("/subscriptions/")).status_code == 503
+
+
+async def test_public_endpoints_do_not_need_api_key(api):
+    api.headers.pop("X-API-Key")
+    assert (await api.get("/health")).status_code == 200
+    assert (await api.get("/vacancies/")).status_code == 200
+
+
+async def test_api_key_is_documented_in_openapi(api):
+    schemes = (await api.get("/openapi.json")).json()["components"]["securitySchemes"]
+    assert schemes["APIKeyHeader"] == {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-API-Key",
+        "description": "Ключ из настройки API_KEY",
+    }
 
 
 # --- Подписки ---
@@ -132,7 +170,7 @@ async def vacancies(session):
             "company": "Компания",
             "salary_from": salary.get("salary_from"),
             "salary_to": salary.get("salary_to"),
-            "salary_currency": "RUB" if salary else None,
+            "salary_currency": salary.pop("currency", "RUB") if salary else None,
             "url": f"https://example.com/{external_id}",
             "published_at": now - timedelta(hours=hours_ago),
         }
@@ -143,9 +181,12 @@ async def vacancies(session):
             row("2", "Python-разработчик", source="trudvsem", hours_ago=2, salary_from=80_000, salary_to=120_000),
             row("3", "Go Developer", hours_ago=3),
             row("4", "Скидка 100% на Python-курсы", source="trudvsem", hours_ago=4),
+            row("5", "Remote Python Engineer", hours_ago=5, salary_from=3_000, currency="USD"),
+            row("6", "Python в Алматы", hours_ago=6, salary_from=1_000_000, currency="XXX"),  # курса нет
         ],
         "python",
     )
+    await CurrencyRateRepository(session).save({"USD": Decimal("80")})
 
 
 async def vacancy_ids(api: AsyncClient, **params: Any) -> list[str]:
@@ -155,18 +196,20 @@ async def vacancy_ids(api: AsyncClient, **params: Any) -> list[str]:
 
 
 async def test_vacancies_newest_first(api, vacancies):
-    assert await vacancy_ids(api) == ["1", "2", "3", "4"]
+    assert await vacancy_ids(api) == ["1", "2", "3", "4", "5", "6"]
 
 
 @pytest.mark.parametrize(
     ("params", "expected"),
     [
-        ({"search": "PYTHON"}, ["1", "2", "4"]),  # без учета регистра
+        ({"search": "PYTHON"}, ["1", "2", "4", "5", "6"]),  # без учета регистра
         ({"search": "100%"}, ["4"]),  # "%" ищется как символ, а не как шаблон
         ({"search": "__"}, []),  # без экранирования "__" совпало бы с любым названием
         ({"source": "trudvsem"}, ["2", "4"]),
-        ({"min_salary": 100_000}, ["1", "2"]),  # вилка 80–120 тыс. подходит по верхней границе
-        ({"min_salary": 200_000, "source": "habr"}, ["1"]),
+        # вилка 80–120 тыс. подходит по верхней границе; 3000 $ × 80 = 240 тыс. ₽
+        ({"min_salary": 100_000}, ["1", "2", "5"]),
+        ({"min_salary": 200_000, "source": "habr"}, ["1", "5"]),
+        ({"min_salary": 250_000}, ["1"]),
         ({"limit": 1, "offset": 2}, ["3"]),
     ],
 )

@@ -4,6 +4,8 @@
     uv run python -m app.cli collect                    # все источники, слова из подписок
     uv run python -m app.cli collect -k python -k go    # по указанным словам
     uv run python -m app.cli collect -s habr --days 7   # один источник, за неделю
+    uv run python -m app.cli rates                      # обновить курсы валют ЦБ
+    uv run python -m app.cli cleanup                    # удалить устаревшие вакансии
 """
 
 import argparse
@@ -13,6 +15,8 @@ import sys
 
 from app.config import settings
 from app.services.collector import run_collection
+from app.services.currency import CurrencyRatesError, update_currency_rates
+from app.services.maintenance import delete_outdated_vacancies
 from app.services.sources import SOURCES
 
 
@@ -24,7 +28,9 @@ async def run_collect(keywords: list[str] | None, source_names: list[str] | None
         return 0
 
     for r in result.items:
-        status = f"ошибка: {r.error}" if r.error else f"получено {r.fetched}, новых {r.inserted}"
+        status = (
+            f"ошибка: {r.error}" if r.error else f"получено {r.fetched}, новых {r.inserted}, устаревших {r.outdated}"
+        )
         print(f"  {r.source:<10} {r.keyword:<20} {status}")
     print(f"Итого: получено {result.total_fetched}, новых {result.total_inserted}")
     return 1 if result.has_errors else 0
@@ -57,6 +63,9 @@ def main() -> None:
         help="Брать вакансии за последние N дней (где источник это поддерживает)",
     )
 
+    sub.add_parser("rates", help="Обновить курсы валют ЦБ РФ")
+    sub.add_parser("cleanup", help=f"Удалить вакансии старше {settings.VACANCY_RETENTION_DAYS} дней")
+
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     # httpx логирует каждый запрос на уровне INFO — это шум для консольной команды
@@ -65,6 +74,13 @@ def main() -> None:
     if args.command == "collect":
         keywords = [k.strip().lower() for k in args.keywords] if args.keywords else None
         sys.exit(asyncio.run(run_collect(keywords, args.sources, args.days)))
+    elif args.command == "rates":
+        try:
+            print(f"Курсы обновлены: {asyncio.run(update_currency_rates())} валют")
+        except CurrencyRatesError as exc:
+            sys.exit(f"Не удалось обновить курсы: {exc}")
+    elif args.command == "cleanup":
+        print(f"Удалено вакансий: {asyncio.run(delete_outdated_vacancies())}")
 
 
 if __name__ == "__main__":

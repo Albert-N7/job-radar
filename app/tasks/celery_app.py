@@ -6,7 +6,10 @@
 В Docker: docker compose up -d worker beat
 """
 
+from typing import Any
+
 from celery import Celery
+from celery.signals import worker_ready
 
 from app.config import settings
 
@@ -14,10 +17,12 @@ celery_app = Celery(
     "job_radar",
     broker=settings.REDIS_URL,
     backend=settings.REDIS_URL,
-    include=["app.tasks.collect", "app.tasks.notify"],
+    include=["app.tasks.collect", "app.tasks.notify", "app.tasks.maintenance"],
 )
 
 collect_interval_seconds = settings.COLLECT_INTERVAL_MINUTES * 60
+RATES_INTERVAL_SECONDS = 6 * 60 * 60
+CLEANUP_INTERVAL_SECONDS = 24 * 60 * 60
 
 celery_app.conf.update(
     # Только JSON: pickle позволил бы выполнить произвольный код из сообщения в очереди
@@ -41,5 +46,22 @@ celery_app.conf.update(
             # к следующему плановому запуску
             "options": {"expires": collect_interval_seconds},
         },
+        # ЦБ обновляет курсы раз в день; несколько запусков в сутки — запас на случай сбоя
+        "update-currency-rates": {
+            "task": "app.tasks.maintenance.update_currency_rates_task",
+            "schedule": RATES_INTERVAL_SECONDS,
+            "options": {"expires": RATES_INTERVAL_SECONDS},
+        },
+        "cleanup-vacancies": {
+            "task": "app.tasks.maintenance.cleanup_vacancies_task",
+            "schedule": CLEANUP_INTERVAL_SECONDS,
+            "options": {"expires": CLEANUP_INTERVAL_SECONDS},
+        },
     },
 )
+
+
+@worker_ready.connect
+def load_rates_on_start(**kwargs: Any) -> None:
+    """Beat впервые обновит курсы только через RATES_INTERVAL_SECONDS — после старта воркера не ждем."""
+    celery_app.send_task("app.tasks.maintenance.update_currency_rates_task")

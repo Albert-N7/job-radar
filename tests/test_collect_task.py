@@ -48,7 +48,14 @@ def test_task_runs_collection_and_returns_report(monkeypatch, fake_lock):
     assert calls == [(["python"], ["habr"])]
     assert report["status"] == "ok"
     assert (report["fetched"], report["inserted"]) == (5, 3)
-    assert report["items"][0] == {"source": "habr", "keyword": "python", "fetched": 5, "inserted": 3, "error": None}
+    assert report["items"][0] == {
+        "source": "habr",
+        "keyword": "python",
+        "fetched": 5,
+        "inserted": 3,
+        "outdated": 0,
+        "error": None,
+    }
     assert fake_lock.released
 
 

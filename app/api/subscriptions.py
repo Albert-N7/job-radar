@@ -4,13 +4,15 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.security import require_api_key
 from app.database import get_db
 from app.models.subscription import Subscription
 from app.repositories.subscription import SubscriptionRepository
 from app.schemas.common import Page
 from app.schemas.subscription import SubscriptionCreate, SubscriptionResponse, SubscriptionUpdate
 
-router = APIRouter(prefix="/subscriptions", tags=["Subscriptions"])
+# Ключ проверяется для всех эндпоинтов роутера: в подписках — chat_id пользователей
+router = APIRouter(prefix="/subscriptions", tags=["Subscriptions"], dependencies=[Depends(require_api_key)])
 
 
 # --- Зависимости (Dependency Injection) ---
